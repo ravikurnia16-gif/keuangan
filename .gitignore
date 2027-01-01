@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+.env
+.env.*
+!.env.example
+*.env.local
+.wwebjs_auth/
+.wwebjs_cache/
+.local-db/
+logs/
+*.log
+.DS_Store
+Thumbs.db

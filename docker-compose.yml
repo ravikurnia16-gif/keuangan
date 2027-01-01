@@ -1,0 +1,66 @@
+services:
+  db:
+    image: mysql:8.0
+    container_name: keuangan_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_password_ganti_ini}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-keuangan}
+      MYSQL_USER: ${MYSQL_USER:-keuangan_app}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-keuangan_pass_ganti_ini}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./backend/database:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: keuangan_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 5000
+      NODE_ENV: production
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USER: ${MYSQL_USER:-keuangan_app}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-keuangan_pass_ganti_ini}
+      DB_NAME: ${MYSQL_DATABASE:-keuangan}
+      JWT_SECRET: ${JWT_SECRET:-ganti_dengan_secret_acak_panjang_minimal_32_karakter}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      ADMIN_FULL_NAME: ${ADMIN_FULL_NAME:-Administrator Keuangan}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@keluarga.local}
+      ADMIN_PHONE_WA: ${ADMIN_PHONE_WA:-6281200000001}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      WA_AUTO_INIT: ${WA_AUTO_INIT:-false}
+      WA_HEADLESS: "true"
+      WA_AUTH_PATH: /app/.wwebjs_auth
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/chromium-browser
+    volumes:
+      - wwebjs_auth:/app/.wwebjs_auth
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: keuangan_frontend_nginx
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+volumes:
+  mysql_data:
+  wwebjs_auth:
