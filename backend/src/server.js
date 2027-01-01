@@ -28,14 +28,32 @@ async function start() {
   const waService = new WhatsAppService({ getPool });
   const app = createApp({ getPool, waService });
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[API] Backend Keuangan Keluarga berjalan di http://localhost:${PORT}`);
   });
 
-  let dbReady = await tryInitDatabase(waService);
+  let autoInitAttempted = false;
+  async function initAndResume() {
+    const ready = await tryInitDatabase(waService);
+    if (ready && !autoInitAttempted) {
+      autoInitAttempted = true;
+      waService.maybeAutoInitialize(getPool()).catch((err) => {
+        console.error('[WA] Gagal auto-resume sesi WA:', err.message);
+      });
+    }
+    return ready;
+  }
+
+  let dbReady = await initAndResume();
   if (!dbReady) {
+    // Jika WA_AUTO_INIT=true atau sesi WA sudah tersimpan di disk, langsung sambungkan tanpa tunggu DB siap
+    if (process.env.WA_AUTO_INIT === 'true' || waService.hasSavedPairedSession()) {
+      waService.maybeAutoInitialize(null).catch((err) => {
+        console.error('[WA] Gagal auto-init awal:', err.message);
+      });
+    }
     const timer = setInterval(async () => {
-      dbReady = await tryInitDatabase(waService);
+      dbReady = await initAndResume();
       if (dbReady) {
         clearInterval(timer);
       }
@@ -43,13 +61,26 @@ async function start() {
     timer.unref();
   }
 
-  if (process.env.WA_AUTO_INIT === 'true') {
-    waService.initialize().catch((err) => {
-      console.error('[WA] Gagal auto-init:', err.message);
-    });
+  const schedulerTimer = startWaScheduler({ getPool, waService, intervalMs: 60000 });
+
+  let shuttingDown = false;
+  async function gracefulShutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[API] Menerima ${signal}, menutup sesi WhatsApp & server dengan aman...`);
+    clearInterval(schedulerTimer);
+    await Promise.race([
+      waService.shutdownGracefully(),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
+    try {
+      server.close();
+    } catch (_) {}
+    process.exit(0);
   }
 
-  startWaScheduler({ getPool, waService, intervalMs: 60000 });
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 start();

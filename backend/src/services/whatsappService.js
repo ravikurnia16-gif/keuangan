@@ -260,6 +260,106 @@ class WhatsAppService {
     return Boolean(this.client && this.state === 'ready');
   }
 
+  getAuthPath() {
+    return path.resolve(process.env.WA_AUTH_PATH || './.wwebjs_auth');
+  }
+
+  getCachePath() {
+    return process.env.WA_CACHE_PATH
+      ? path.resolve(process.env.WA_CACHE_PATH)
+      : path.join(this.getAuthPath(), '.wwebjs_cache');
+  }
+
+  _pairedMarkerPath() {
+    return path.join(this.getAuthPath(), '.wa_session_paired');
+  }
+
+  _pausedMarkerPath() {
+    return path.join(this.getAuthPath(), '.wa_manual_paused');
+  }
+
+  hasManualPause() {
+    try {
+      return fs.existsSync(this._pausedMarkerPath());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  setManualPause(paused) {
+    try {
+      const marker = this._pausedMarkerPath();
+      if (paused) {
+        fs.mkdirSync(this.getAuthPath(), { recursive: true });
+        fs.writeFileSync(marker, new Date().toISOString(), 'utf8');
+      } else if (fs.existsSync(marker)) {
+        fs.unlinkSync(marker);
+      }
+    } catch (_) {}
+  }
+
+  _markPairedOnDisk(paired) {
+    try {
+      const marker = this._pairedMarkerPath();
+      if (paired) {
+        fs.mkdirSync(this.getAuthPath(), { recursive: true });
+        fs.writeFileSync(marker, new Date().toISOString(), 'utf8');
+      } else if (fs.existsSync(marker)) {
+        fs.unlinkSync(marker);
+      }
+    } catch (_) {}
+  }
+
+  cleanStaleChromiumLocks() {
+    const authPath = this.getAuthPath();
+    if (!fs.existsSync(authPath)) return;
+    const lockNames = new Set(['SingletonLock', 'SingletonSocket', 'SingletonCookie', 'DevToolsActivePort']);
+    try {
+      const entries = fs.readdirSync(authPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !entry.name.startsWith('session')) continue;
+        const sessionDir = path.join(authPath, entry.name);
+        for (const lockName of lockNames) {
+          const lockFile = path.join(sessionDir, lockName);
+          try {
+            if (fs.existsSync(lockFile)) {
+              fs.unlinkSync(lockFile);
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  hasSavedPairedSession() {
+    const authPath = this.getAuthPath();
+    try {
+      if (fs.existsSync(this._pairedMarkerPath())) {
+        return true;
+      }
+      if (!fs.existsSync(authPath)) {
+        return false;
+      }
+      const entries = fs.readdirSync(authPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !entry.name.startsWith('session')) continue;
+        const waIndexedDb = path.join(
+          authPath,
+          entry.name,
+          'Default',
+          'IndexedDB',
+          'https_web.whatsapp.com_0.indexeddb.leveldb'
+        );
+        if (fs.existsSync(waIndexedDb)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   hasAuthSession() {
     if (this._everConnected || ['initializing', 'qr_ready', 'authenticated', 'ready'].includes(this.state)) {
       return true;
@@ -267,12 +367,53 @@ class WhatsAppService {
     if (process.env.WA_AUTO_INIT === 'true') {
       return true;
     }
+    return this.hasSavedPairedSession();
+  }
+
+  async _syncAutoInitSetting(enabled) {
+    const pool = this._resolvePool();
+    if (!pool) return;
     try {
-      const authPath = path.resolve(process.env.WA_AUTH_PATH || './.wwebjs_auth');
-      return fs.existsSync(authPath) && fs.readdirSync(authPath).length > 0;
-    } catch (_) {
-      return false;
+      await pool.query('UPDATE wa_settings SET auto_init_on_start = ? WHERE id = 1', [enabled ? 1 : 0]);
+    } catch (_) {}
+  }
+
+  async maybeAutoInitialize(poolOverride = null) {
+    const rawAuto = String(process.env.WA_AUTO_INIT || '').trim().toLowerCase();
+    if (['never', 'off', 'disabled', '0'].includes(rawAuto)) {
+      return { started: false, reason: 'disabled_by_env' };
     }
+
+    if (['initializing', 'qr_ready', 'authenticated', 'ready'].includes(this.state)) {
+      return { started: false, reason: 'already_active' };
+    }
+
+    if (rawAuto === 'true') {
+      await this.initialize({ isAutoResume: true });
+      return { started: true, reason: 'env_auto_init' };
+    }
+
+    if (this.hasManualPause()) {
+      return { started: false, reason: 'manual_paused' };
+    }
+
+    let dbAutoInit = 0;
+    const pool = this._resolvePool(poolOverride);
+    if (pool) {
+      try {
+        const [rows] = await pool.query('SELECT auto_init_on_start FROM wa_settings WHERE id = 1 LIMIT 1');
+        dbAutoInit = Number(rows?.[0]?.auto_init_on_start || 0);
+      } catch (_) {}
+    }
+
+    const hasPaired = this.hasSavedPairedSession();
+    if (dbAutoInit === 1 || hasPaired) {
+      console.log('[WA] Menemukan sesi WhatsApp tersimpan — menghubungkan ulang otomatis tanpa scan QR...');
+      await this.initialize({ isAutoResume: true });
+      return { started: true, reason: hasPaired ? 'saved_session' : 'db_auto_init' };
+    }
+
+    return { started: false, reason: 'no_saved_session' };
   }
 
   getStatus() {
@@ -283,15 +424,22 @@ class WhatsAppService {
       connectedName: this.connectedName,
       lastError: this.lastError,
       executablePath: this.executablePath,
+      authPath: this.getAuthPath(),
+      hasSavedSession: this.hasSavedPairedSession(),
+      manualPaused: this.hasManualPause(),
       isProcessingQueue: this._isProcessingQueue,
       activeQueueId: this._activeQueueId,
       updatedAt: this.updatedAt,
     };
   }
 
-  async initialize() {
-    if (this.state === 'initializing' || this.state === 'ready' || this.state === 'qr_ready') {
+  async initialize({ isAutoResume = false } = {}) {
+    if (['initializing', 'ready', 'qr_ready', 'authenticated'].includes(this.state)) {
       return this.getStatus();
+    }
+
+    if (!isAutoResume) {
+      this.setManualPause(false);
     }
 
     this.state = 'initializing';
@@ -302,7 +450,12 @@ class WhatsAppService {
 
     try {
       const { Client, LocalAuth } = require('whatsapp-web.js');
-      const authPath = path.resolve(process.env.WA_AUTH_PATH || './.wwebjs_auth');
+      const authPath = this.getAuthPath();
+      const cachePath = this.getCachePath();
+      fs.mkdirSync(authPath, { recursive: true });
+      fs.mkdirSync(cachePath, { recursive: true });
+      this.cleanStaleChromiumLocks();
+
       const puppeteerConfig = {
         headless: process.env.WA_HEADLESS !== 'false',
         args: [
@@ -321,6 +474,7 @@ class WhatsAppService {
 
       const client = new Client({
         authStrategy: new LocalAuth({ dataPath: authPath }),
+        webVersionCache: { type: 'local', path: cachePath },
         puppeteer: puppeteerConfig,
       });
 
@@ -340,6 +494,9 @@ class WhatsAppService {
         this.qrRaw = null;
         this.qrDataUrl = null;
         this.updatedAt = new Date().toISOString();
+        this._markPairedOnDisk(true);
+        this.setManualPause(false);
+        this._syncAutoInitSetting(true);
       });
 
       client.on('ready', () => {
@@ -351,6 +508,9 @@ class WhatsAppService {
         this.connectedPhone = client.info?.wid?.user || null;
         this.connectedName = client.info?.pushname || 'WhatsApp Terhubung';
         this.updatedAt = new Date().toISOString();
+        this._markPairedOnDisk(true);
+        this.setManualPause(false);
+        this._syncAutoInitSetting(true);
 
         // Otomatis kirim ulang semua pesan yang tersimpan di kantong saat WA terkoneksi ulang
         this.onClientReadyFlush().catch((err) => {
@@ -362,6 +522,7 @@ class WhatsAppService {
         this.state = 'error';
         this.lastError = `Autentikasi gagal: ${msg}`;
         this.updatedAt = new Date().toISOString();
+        this._markPairedOnDisk(false);
       });
 
       client.on('disconnected', (reason) => {
@@ -391,6 +552,21 @@ class WhatsAppService {
     }
   }
 
+  async shutdownGracefully() {
+    // Tutup browser Chromium dengan bersih saat server restart/redeploy agar sesi .wwebjs_auth tidak rusak
+    try {
+      if (this.client && typeof this.client.destroy === 'function') {
+        await this.client.destroy();
+      }
+    } catch (_) {
+      // Abaikan error saat shutdown
+    } finally {
+      this.client = null;
+      this.state = 'disconnected';
+      this.updatedAt = new Date().toISOString();
+    }
+  }
+
   async disconnect(clearAuth = false) {
     try {
       if (this.client) {
@@ -409,6 +585,13 @@ class WhatsAppService {
       this.connectedPhone = null;
       this.connectedName = null;
       this.updatedAt = new Date().toISOString();
+      if (clearAuth) {
+        this._markPairedOnDisk(false);
+        this.setManualPause(false);
+      } else {
+        this.setManualPause(true);
+      }
+      await this._syncAutoInitSetting(false);
     }
     return this.getStatus();
   }

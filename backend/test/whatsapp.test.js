@@ -267,3 +267,61 @@ test('Disconnect error during send keeps message in waiting_connection for autom
   assert.equal(pool.outbox[0].status, 'sent');
   assert.equal(pool.logs.length, 1);
 });
+
+test('maybeAutoInitialize resumes saved session, cleans Chromium locks, and respects manual pause', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+
+  const tmpAuth = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-auth-test-'));
+  const prevAuthEnv = process.env.WA_AUTH_PATH;
+  const prevAutoEnv = process.env.WA_AUTO_INIT;
+
+  try {
+    process.env.WA_AUTH_PATH = tmpAuth;
+    process.env.WA_AUTO_INIT = 'false';
+
+    const wa = new WhatsAppService();
+    let initCalls = 0;
+    wa.initialize = async () => {
+      initCalls += 1;
+      return wa.getStatus();
+    };
+
+    // 1. Belum ada sesi & db auto_init = 0 -> tidak auto-init
+    const r0 = await wa.maybeAutoInitialize({ query: async () => [[{ auto_init_on_start: 0 }]] });
+    assert.equal(r0.started, false);
+    assert.equal(initCalls, 0);
+
+    // 2. Buat simulasi sesi WA tersimpan + stale Chromium locks
+    const sessionDir = path.join(tmpAuth, 'session');
+    fs.mkdirSync(path.join(sessionDir, 'Default', 'IndexedDB', 'https_web.whatsapp.com_0.indexeddb.leveldb'), {
+      recursive: true,
+    });
+    fs.writeFileSync(path.join(sessionDir, 'SingletonLock'), '12345');
+    fs.writeFileSync(path.join(sessionDir, 'DevToolsActivePort'), '9222');
+
+    assert.equal(wa.hasSavedPairedSession(), true);
+    wa.cleanStaleChromiumLocks();
+    assert.equal(fs.existsSync(path.join(sessionDir, 'SingletonLock')), false);
+    assert.equal(fs.existsSync(path.join(sessionDir, 'DevToolsActivePort')), false);
+
+    // 3. Walau WA_AUTO_INIT=false, jika sesi sudah pernah scan QR -> otomatis resume!
+    const r1 = await wa.maybeAutoInitialize({ query: async () => [[{ auto_init_on_start: 0 }]] });
+    assert.equal(r1.started, true);
+    assert.equal(initCalls, 1);
+
+    // 4. Jika user klik putus koneksi manual -> tidak auto-init sampai disambungkan lagi
+    wa.setManualPause(true);
+    const r2 = await wa.maybeAutoInitialize({ query: async () => [[{ auto_init_on_start: 1 }]] });
+    assert.equal(r2.started, false);
+    assert.equal(r2.reason, 'manual_paused');
+    assert.equal(initCalls, 1);
+  } finally {
+    if (prevAuthEnv === undefined) delete process.env.WA_AUTH_PATH;
+    else process.env.WA_AUTH_PATH = prevAuthEnv;
+    if (prevAutoEnv === undefined) delete process.env.WA_AUTO_INIT;
+    else process.env.WA_AUTO_INIT = prevAutoEnv;
+    fs.rmSync(tmpAuth, { recursive: true, force: true });
+  }
+});

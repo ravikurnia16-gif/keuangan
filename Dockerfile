@@ -27,6 +27,7 @@ RUN apk add --no-cache \
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
+    WA_AUTH_PATH=/app/.wwebjs_auth \
     NODE_ENV=production \
     INTERNAL_API_PORT=5001
 
@@ -36,12 +37,14 @@ RUN npm install --omit=dev
 COPY backend/src ./src
 COPY backend/database ./database
 
-RUN mkdir -p /app/.wwebjs_auth /app/backend/.wwebjs_auth /app/backend/.wwebjs_cache /run/nginx
+RUN mkdir -p /app/.wwebjs_auth/.wwebjs_cache /run/nginx
 
 COPY --from=frontend-builder /app/frontend/dist /usr/share/nginx/html
 COPY nginx/all-in-one-entrypoint.js /app/all-in-one-entrypoint.js
 
 WORKDIR /app/backend
+
+VOLUME ["/app/.wwebjs_auth"]
 
 EXPOSE 80 5000
 

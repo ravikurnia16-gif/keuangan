@@ -97,20 +97,36 @@ const nginxProc = spawn('nginx', ['-g', 'daemon off;'], {
   stdio: 'inherit',
 });
 
+let shuttingDown = false;
 function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   try {
     backendProc.kill(signal);
   } catch (_) {}
-  try {
-    nginxProc.kill(signal);
-  } catch (_) {}
-  process.exit(0);
+
+  const forceExitTimer = setTimeout(() => {
+    try {
+      nginxProc.kill(signal);
+    } catch (_) {}
+    process.exit(0);
+  }, 6000);
+  forceExitTimer.unref();
+
+  backendProc.once('exit', () => {
+    clearTimeout(forceExitTimer);
+    try {
+      nginxProc.kill(signal);
+    } catch (_) {}
+    process.exit(0);
+  });
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 backendProc.on('exit', (code) => {
+  if (shuttingDown) return;
   console.error(`[All-in-One] Backend keluar dengan kode ${code}`);
   try {
     nginxProc.kill('SIGTERM');

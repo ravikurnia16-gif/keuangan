@@ -328,6 +328,15 @@ export default function AdminWebJsPage() {
               Logout Sesi WA
             </button>
           </div>
+          <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 12, lineHeight: 1.5 }}>
+            <div>
+              Sesi tersimpan:{' '}
+              <strong>{waStatus.hasSavedSession ? 'Ya (otomatis terhubung saat restart)' : 'Belum ada (perlu scan QR 1x)'}</strong>
+            </div>
+            <div>
+              Folder sesi WA: <code className="mono">{waStatus.authPath || './.wwebjs_auth'}</code>
+            </div>
+          </div>
         </div>
 
         {/* Uji Kirim Pesan & Ringkasan Saldo */}
@@ -420,6 +429,14 @@ export default function AdminWebJsPage() {
               onChange={(e) => setSettings({ ...settings, is_enabled: e.target.checked ? 1 : 0 })}
             />
             Aktifkan Notifikasi WA
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13.5 }}>
+            <input
+              type="checkbox"
+              checked={Number(settings.auto_init_on_start) === 1}
+              onChange={(e) => setSettings({ ...settings, auto_init_on_start: e.target.checked ? 1 : 0 })}
+            />
+            Otomatis Hubungkan Ulang WA Saat Server/Lokal Restart
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13.5 }}>
             <input

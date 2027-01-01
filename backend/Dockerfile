@@ -11,6 +11,7 @@ RUN apk add --no-cache \
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
+    WA_AUTH_PATH=/app/.wwebjs_auth \
     NODE_ENV=production
 
 WORKDIR /app
@@ -21,7 +22,9 @@ RUN npm install --omit=dev
 COPY src ./src
 COPY database ./database
 
-RUN mkdir -p /app/.wwebjs_auth /app/.wwebjs_cache
+RUN mkdir -p /app/.wwebjs_auth/.wwebjs_cache
+
+VOLUME ["/app/.wwebjs_auth"]
 
 EXPOSE 5000
 

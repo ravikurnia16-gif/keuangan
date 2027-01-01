@@ -98,6 +98,10 @@ function createWhatsAppRouter({ getPool, waService }) {
         entityId: '1',
       });
 
+      if (typeof waService.setManualPause === 'function') {
+        waService.setManualPause(!Number(auto_init_on_start));
+      }
+
       return res.json({ message: 'Pengaturan WhatsApp Web JS berhasil disimpan' });
     } catch (err) {
       return next(err);
