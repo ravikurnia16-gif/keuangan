@@ -221,7 +221,9 @@ async function executeSchedule(pool, waService, schedule, { nowInfo = getNowInTi
 async function runDueSchedules(pool, waService, { now = new Date(), timeZone } = {}) {
   const [waRows] = await pool.query('SELECT is_enabled FROM wa_settings WHERE id = 1 LIMIT 1');
   const isEnabled = waRows.length === 0 ? true : Number(waRows[0].is_enabled) === 1;
-  if (!isEnabled || !waService || waService.getStatus().state !== 'ready') {
+  const isReady = waService?.getStatus?.().state === 'ready';
+  const canQueueOffline = typeof waService?.hasAuthSession === 'function' && waService.hasAuthSession();
+  if (!isEnabled || !waService || (!isReady && !canQueueOffline)) {
     return { checked: 0, executed: 0, skippedReason: 'wa_not_ready_or_disabled' };
   }
 
@@ -254,6 +256,9 @@ function startWaScheduler({ getPool, waService, intervalMs = 60000 }) {
     try {
       const pool = getPool();
       await runDueSchedules(pool, waService);
+      if (waService && typeof waService.processQueue === 'function' && waService.getStatus?.().state === 'ready') {
+        await waService.processQueue(pool);
+      }
     } catch (err) {
       console.warn('[WA Scheduler Tick Warning]', err.message);
     }

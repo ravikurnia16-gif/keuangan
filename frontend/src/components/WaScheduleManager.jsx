@@ -137,7 +137,7 @@ export default function WaScheduleManager() {
           <Clock size={18} /> Scheduler Pengingat Otomatis via WhatsApp (WIB)
         </h3>
         <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#64748b' }}>
-          Sistem mengecek jadwal setiap menit (zona waktu Asia/Jakarta) dan mengirim pengingat otomatis saat WhatsApp Web JS berstatus terhubung.
+          Sistem mengecek jadwal setiap menit (WIB). Pengingat masuk ke Kantong Pengiriman terlebih dahulu dengan jeda mengetik alami, dan otomatis terkirim saat WhatsApp terkoneksi.
         </p>
       </div>
 

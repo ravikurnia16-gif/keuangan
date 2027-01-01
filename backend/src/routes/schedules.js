@@ -164,7 +164,9 @@ function createSchedulesRouter({ getPool, waService }) {
         message:
           result.status === 'sent'
             ? 'Pengingat berhasil dikirim ke WhatsApp'
-            : 'Pengingat diproses dalam mode simulasi (WA belum scan QR) & dicatat di log',
+            : result.status === 'queued'
+              ? 'Pengingat masuk ke Kantong Pengiriman & akan dikirim dengan simulasi mengetik'
+              : 'WA belum terhubung — pengingat disimpan di Kantong Pengiriman & akan terkirim otomatis saat WA terkoneksi ulang',
         result,
       });
     } catch (err) {

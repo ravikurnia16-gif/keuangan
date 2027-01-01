@@ -107,7 +107,7 @@ function createWhatsAppRouter({ getPool, waService }) {
   // POST /api/whatsapp/send-test
   router.post('/send-test', async (req, res, next) => {
     try {
-      const { recipient, message, simulate_if_disconnected = true } = req.body || {};
+      const { recipient, message } = req.body || {};
       const pool = getPool();
       let targets = recipient;
       if (!targets) {
@@ -124,11 +124,17 @@ function createWhatsAppRouter({ getPool, waService }) {
         message: text,
         messageType: 'test_message',
         sentBy: req.user.id,
-        allowSimulation: Boolean(simulate_if_disconnected),
       });
 
+      const msgCount = result.results?.length || 0;
+      const responseMsg = !result.ok
+        ? result.error || 'Pengiriman pesan gagal'
+        : result.connected
+          ? `${msgCount} pesan masuk ke Kantong Pengiriman & sedang dikirim bertahap (simulasi mengetik).`
+          : `WA belum terhubung — ${msgCount} pesan disimpan di Kantong Pengiriman & akan terkirim otomatis saat WA terkoneksi ulang.`;
+
       return res.json({
-        message: result.ok ? 'Pesan diproses' : result.error || 'Pengiriman pesan gagal',
+        message: responseMsg,
         result,
       });
     } catch (err) {
@@ -139,7 +145,7 @@ function createWhatsAppRouter({ getPool, waService }) {
   // POST /api/whatsapp/send-summary
   router.post('/send-summary', async (req, res, next) => {
     try {
-      const { recipient, simulate_if_disconnected = true } = req.body || {};
+      const { recipient } = req.body || {};
       const pool = getPool();
 
       let targets = recipient;
@@ -157,14 +163,117 @@ function createWhatsAppRouter({ getPool, waService }) {
         message: text,
         messageType: 'saldo_summary',
         sentBy: req.user.id,
-        allowSimulation: Boolean(simulate_if_disconnected),
       });
 
+      const msgCount = result.results?.length || 0;
+      const responseMsg = !result.ok
+        ? result.error || 'Gagal memasukkan ringkasan ke kantong'
+        : result.connected
+          ? `Ringkasan saldo masuk ke Kantong Pengiriman (${msgCount} penerima) & dikirim bertahap dengan simulasi mengetik.`
+          : `WA belum terhubung — ringkasan saldo disimpan di Kantong Pengiriman (${msgCount} penerima) & terkirim otomatis saat WA terkoneksi ulang.`;
+
       return res.json({
-        message: result.ok ? 'Ringkasan saldo diproses' : result.error || 'Gagal mengirim ringkasan',
+        message: responseMsg,
         preview: text,
         result,
       });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // GET /api/whatsapp/outbox (daftar kantong antrean pengiriman WA)
+  router.get('/outbox', async (req, res, next) => {
+    try {
+      const pool = getPool();
+      const [items] = await pool.query(
+        `SELECT q.*, u.username AS sent_by_username
+         FROM wa_outbox q
+         LEFT JOIN users u ON u.id = q.sent_by
+         ORDER BY q.id DESC
+         LIMIT 100`
+      );
+      const [countRows] = await pool.query(
+        'SELECT status, COUNT(*) AS total FROM wa_outbox GROUP BY status'
+      );
+      const summary = {
+        queued: 0,
+        waiting_connection: 0,
+        typing: 0,
+        sending: 0,
+        sent: 0,
+        failed: 0,
+        cancelled: 0,
+      };
+      for (const row of countRows) {
+        if (Object.prototype.hasOwnProperty.call(summary, row.status)) {
+          summary[row.status] = Number(row.total || 0);
+        }
+      }
+      return res.json({ items, summary, wa_status: waService.getStatus() });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // POST /api/whatsapp/outbox/process (picu pengiriman ulang antrean saat WA ready)
+  router.post('/outbox/process', async (req, res, next) => {
+    try {
+      if (waService.getStatus().state !== 'ready') {
+        return res.status(400).json({
+          message: 'WhatsApp belum terhubung. Pesan tetap aman tersimpan di kantong hingga WA ready.',
+        });
+      }
+      const pool = getPool();
+      waService.onClientReadyFlush(pool).catch((err) => {
+        console.warn('[WA Outbox Manual Process]', err.message);
+      });
+      return res.json({ message: 'Pemrosesan Kantong Pengiriman WA dimulai (bertahap + simulasi mengetik).' });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // POST /api/whatsapp/outbox/:id/retry
+  router.post('/outbox/:id/retry', async (req, res, next) => {
+    try {
+      const pool = getPool();
+      const [rows] = await pool.query('SELECT * FROM wa_outbox WHERE id = ? LIMIT 1', [req.params.id]);
+      if (rows.length === 0) {
+        return res.status(404).json({ message: 'Item kantong pesan tidak ditemukan' });
+      }
+      const isReady = waService.getStatus().state === 'ready';
+      const nextStatus = isReady ? 'queued' : 'waiting_connection';
+      await pool.query(
+        'UPDATE wa_outbox SET status = ?, retry_count = 0, next_attempt_at = NULL, last_error = NULL WHERE id = ?',
+        [nextStatus, req.params.id]
+      );
+      if (isReady && typeof waService.processQueue === 'function') {
+        waService.processQueue(pool).catch(() => {});
+      }
+      return res.json({
+        message: isReady
+          ? 'Pesan dijadwalkan ulang ke antrean & segera dikirim.'
+          : 'Pesan dimasukkan ke Kantong menunggu koneksi WA.',
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // DELETE /api/whatsapp/outbox/:id
+  router.delete('/outbox/:id', async (req, res, next) => {
+    try {
+      const pool = getPool();
+      const [rows] = await pool.query('SELECT id, status FROM wa_outbox WHERE id = ? LIMIT 1', [req.params.id]);
+      if (rows.length === 0) {
+        return res.status(404).json({ message: 'Item kantong pesan tidak ditemukan' });
+      }
+      if (['typing', 'sending'].includes(rows[0].status)) {
+        return res.status(409).json({ message: 'Pesan sedang diketik/dikirim dan tidak bisa dihapus saat ini.' });
+      }
+      await pool.query('DELETE FROM wa_outbox WHERE id = ?', [req.params.id]);
+      return res.json({ message: 'Item berhasil dihapus dari Kantong Pengiriman WA.' });
     } catch (err) {
       return next(err);
     }

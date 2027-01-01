@@ -114,7 +114,13 @@ export default function MonthlyInputPage() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      setMessage(res.message);
+      let fullMsg = res.message;
+      if (res.wa_notification?.ok) {
+        fullMsg += res.wa_notification.connected
+          ? ' • Slip WA masuk ke Kantong Pengiriman (jeda mengetik otomatis).'
+          : ' • WA belum terhubung: slip WA disimpan di Kantong & akan terkirim otomatis saat terkoneksi ulang.';
+      }
+      setMessage(fullMsg);
       await loadInitial();
     } catch (err) {
       setError(err.message);

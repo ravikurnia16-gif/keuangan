@@ -336,8 +336,7 @@ function createTransactionsRouter({ getPool, waService }) {
           Number(waCfg.is_enabled) === 1 &&
           Number(waCfg.notify_on_low_balance) === 1 &&
           recipients &&
-          nextBal <= lowLimit &&
-          waService.getStatus().state === 'ready'
+          nextBal <= lowLimit
         ) {
           const alertMsg = `⚠️ *PERINGATAN SALDO MENIPIS*\nKantong: *${pocket.code} ${pocket.name}*\nSisa Saldo: *${formatRupiah(nextBal)}*\nPengeluaran terakhir: ${formatRupiah(numericAmt)} (${description})`;
           waService.sendMessage(pool, {

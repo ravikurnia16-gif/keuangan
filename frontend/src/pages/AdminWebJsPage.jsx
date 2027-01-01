@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { QrCode, RefreshCw, Power, Send, Save, CheckCircle2, AlertCircle, Smartphone } from 'lucide-react';
+import { QrCode, RefreshCw, Power, Send, Save, CheckCircle2, AlertCircle, Smartphone, Inbox, RotateCcw, Trash2, Play } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import WaScheduleManager from '../components/WaScheduleManager';
 import WaNumberHint from '../components/WaNumberHint';
@@ -11,6 +11,16 @@ const STATE_LABELS = {
   authenticated: { text: 'Terautentikasi, menyinkronkan...', badge: 'badge-blue' },
   ready: { text: 'Terhubung & Siap Mengirim', badge: 'badge-green' },
   error: { text: 'Gagal / Error', badge: 'badge-red' },
+};
+
+const OUTBOX_STATUS_META = {
+  queued: { text: 'Di Antrean', badge: 'badge-blue' },
+  waiting_connection: { text: 'Menunggu Koneksi WA', badge: 'badge-amber' },
+  typing: { text: 'Sedang Mengetik...', badge: 'badge-blue' },
+  sending: { text: 'Mengirim...', badge: 'badge-blue' },
+  sent: { text: 'Terkirim', badge: 'badge-green' },
+  failed: { text: 'Gagal', badge: 'badge-red' },
+  cancelled: { text: 'Dibatalkan', badge: 'badge-slate' },
 };
 
 export default function AdminWebJsPage() {
@@ -26,6 +36,15 @@ export default function AdminWebJsPage() {
     bill_reminder_day: 20,
     allocation_template: '',
   });
+  const [outboxItems, setOutboxItems] = useState([]);
+  const [outboxSummary, setOutboxSummary] = useState({
+    queued: 0,
+    waiting_connection: 0,
+    typing: 0,
+    sending: 0,
+    sent: 0,
+    failed: 0,
+  });
   const [logs, setLogs] = useState([]);
   const [testRecipient, setTestRecipient] = useState('');
   const [testMessage, setTestMessage] = useState(
@@ -36,13 +55,16 @@ export default function AdminWebJsPage() {
 
   async function loadAll() {
     try {
-      const [stRes, cfgRes, logRes] = await Promise.all([
+      const [stRes, cfgRes, outboxRes, logRes] = await Promise.all([
         apiRequest('/whatsapp/status'),
         apiRequest('/whatsapp/settings'),
+        apiRequest('/whatsapp/outbox'),
         apiRequest('/whatsapp/logs'),
       ]);
       setWaStatus(stRes.status || { state: 'disconnected' });
       if (cfgRes.settings) setSettings(cfgRes.settings);
+      setOutboxItems(outboxRes.items || []);
+      if (outboxRes.summary) setOutboxSummary(outboxRes.summary);
       setLogs(logRes.logs || []);
     } catch (err) {
       setError(err.message);
@@ -53,19 +75,31 @@ export default function AdminWebJsPage() {
     loadAll();
   }, []);
 
-  // Poll status otomatis saat proses QR / inisialisasi
+  // Poll status & kantong antrean otomatis saat QR / mengetik / mengirim / menunggu reconnect
   useEffect(() => {
-    if (!['initializing', 'qr_ready', 'authenticated'].includes(waStatus.state)) {
+    const hasActiveOutbox = outboxItems.some((item) => ['queued', 'typing', 'sending'].includes(item.status));
+    const shouldPoll =
+      ['initializing', 'qr_ready', 'authenticated'].includes(waStatus.state) ||
+      hasActiveOutbox ||
+      (waStatus.state === 'ready' && Number(outboxSummary.waiting_connection || 0) > 0);
+    if (!shouldPoll) {
       return undefined;
     }
     const timer = setInterval(async () => {
       try {
-        const res = await apiRequest('/whatsapp/status');
-        setWaStatus(res.status || { state: 'disconnected' });
+        const [stRes, outboxRes, logRes] = await Promise.all([
+          apiRequest('/whatsapp/status'),
+          apiRequest('/whatsapp/outbox'),
+          apiRequest('/whatsapp/logs'),
+        ]);
+        setWaStatus(stRes.status || { state: 'disconnected' });
+        setOutboxItems(outboxRes.items || []);
+        if (outboxRes.summary) setOutboxSummary(outboxRes.summary);
+        setLogs(logRes.logs || []);
       } catch (_) {}
     }, 2500);
     return () => clearInterval(timer);
-  }, [waStatus.state]);
+  }, [waStatus.state, outboxItems, outboxSummary.waiting_connection]);
 
   async function handleInitWa() {
     setError('');
@@ -119,7 +153,6 @@ export default function AdminWebJsPage() {
         body: JSON.stringify({
           recipient: testRecipient || settings.target_numbers,
           message: testMessage,
-          simulate_if_disconnected: true,
         }),
       });
       setMessage(res.message);
@@ -137,9 +170,44 @@ export default function AdminWebJsPage() {
         method: 'POST',
         body: JSON.stringify({
           recipient: testRecipient || settings.target_numbers,
-          simulate_if_disconnected: true,
         }),
       });
+      setMessage(res.message);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleProcessOutbox() {
+    setError('');
+    setMessage('');
+    try {
+      const res = await apiRequest('/whatsapp/outbox/process', { method: 'POST' });
+      setMessage(res.message);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleRetryOutbox(id) {
+    setError('');
+    setMessage('');
+    try {
+      const res = await apiRequest(`/whatsapp/outbox/${id}/retry`, { method: 'POST' });
+      setMessage(res.message);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleDeleteOutbox(id) {
+    setError('');
+    setMessage('');
+    try {
+      const res = await apiRequest(`/whatsapp/outbox/${id}`, { method: 'DELETE' });
       setMessage(res.message);
       await loadAll();
     } catch (err) {
@@ -294,7 +362,7 @@ export default function AdminWebJsPage() {
               </button>
             </div>
             <p style={{ fontSize: 12, color: '#64748b', marginTop: 10, marginBottom: 0 }}>
-              Catatan: Jika WA belum scan QR saat uji localhost, pesan dicatat dengan status <code>simulated</code> di log agar format laporan tetap bisa diuji.
+              Semua pesan masuk ke <strong>Kantong Pengiriman</strong> dengan jeda & simulasi mengetik alami (sesuai jumlah huruf). Jika WA belum terkoneksi, pesan disimpan di Kantong dan otomatis terkirim saat WA terhubung kembali.
             </p>
           </form>
         </div>
@@ -388,6 +456,110 @@ export default function AdminWebJsPage() {
 
       {/* Scheduler Pengingat Otomatis via WA */}
       <WaScheduleManager />
+
+      {/* Kantong Antrean Pengiriman WA */}
+      <div className="card" style={{ marginBottom: 22 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Inbox size={18} /> Kantong Pengiriman WhatsApp (Antrean & Menunggu Koneksi)
+            </h3>
+            <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#64748b' }}>
+              Pesan dikirim bertahap dengan jeda antrean & status mengetik sesuai panjang karakter. Pesan saat offline disimpan di sini dan terkirim otomatis begitu WA terkoneksi.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleProcessOutbox}
+            disabled={waStatus.state !== 'ready' || (Number(outboxSummary.queued || 0) + Number(outboxSummary.waiting_connection || 0) === 0)}
+          >
+            <Play size={14} /> Kirim Antrean Sekarang
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+          <span className="badge badge-amber">Menunggu Koneksi: {outboxSummary.waiting_connection || 0}</span>
+          <span className="badge badge-blue">Antrean: {outboxSummary.queued || 0}</span>
+          <span className="badge badge-blue">Mengetik/Kirim: {(outboxSummary.typing || 0) + (outboxSummary.sending || 0)}</span>
+          <span className="badge badge-green">Terkirim: {outboxSummary.sent || 0}</span>
+          <span className="badge badge-red">Gagal: {outboxSummary.failed || 0}</span>
+        </div>
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>Penerima</th>
+                <th>Simulasi Ketik</th>
+                <th>Status</th>
+                <th>Cuplikan Pesan</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {outboxItems.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
+                    Kantong pengiriman WA masih kosong
+                  </td>
+                </tr>
+              ) : (
+                outboxItems.map((q) => {
+                  const st = OUTBOX_STATUS_META[q.status] || OUTBOX_STATUS_META.queued;
+                  const typingSec = (Number(q.typing_delay_ms || 0) / 1000).toFixed(1);
+                  const queueSec = (Number(q.queue_delay_ms || 0) / 1000).toFixed(1);
+                  return (
+                    <tr key={q.id}>
+                      <td className="mono" style={{ fontSize: 12 }}>{q.created_at}</td>
+                      <td className="mono" style={{ fontSize: 12 }}>{q.recipient_display || q.recipient}</td>
+                      <td style={{ fontSize: 12 }}>
+                        <div>{q.char_count || 0} huruf (~{typingSec} dtk ketik)</div>
+                        <div style={{ color: '#64748b', fontSize: 11 }}>Jeda antrean ~{queueSec} dtk</div>
+                      </td>
+                      <td>
+                        <span className={`badge ${st.badge}`}>{st.text}</span>
+                        {q.last_error && (
+                          <div style={{ fontSize: 11, color: '#64748b', marginTop: 4, maxWidth: 210 }}>
+                            {q.last_error}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ maxWidth: 320, whiteSpace: 'pre-wrap', fontSize: 12.5 }}>{q.message_body}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {['failed', 'waiting_connection'].includes(q.status) && (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => handleRetryOutbox(q.id)}
+                              title="Antrekan / kirim ulang"
+                            >
+                              <RotateCcw size={13} /> Kirim Ulang
+                            </button>
+                          )}
+                          {!['typing', 'sending'].includes(q.status) && (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ color: '#be123c' }}
+                              onClick={() => handleDeleteOutbox(q.id)}
+                              title="Hapus dari kantong"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* Log Pengiriman WA */}
       <div className="card">

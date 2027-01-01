@@ -38,7 +38,6 @@ function parseWaIdentifier(raw) {
   let cleaned = String(raw || '').trim();
   if (!cleaned) return null;
 
-  // Ekstrak nomor dari tautan wa.me atau api.whatsapp.com
   const waLinkMatch = cleaned.match(/(?:wa\.me\/|phone=)([+\d\s\-().]+)/i);
   if (waLinkMatch && waLinkMatch[1]) {
     cleaned = waLinkMatch[1].trim();
@@ -116,6 +115,44 @@ function normalizeRecipientString(recipients) {
     .join(', ');
 }
 
+/**
+ * Menghitung jeda antrean & durasi simulasi mengetik yang menyerupai kecepatan
+ * mengetik manusia normal di WhatsApp (~100 ms/huruf + jeda mikir awal & variasi alami).
+ */
+function calculateHumanTypingPlan(message, options = {}) {
+  const text = String(message || '').trim();
+  const charCount = text.length;
+
+  const basePauseMs = options.basePauseMs ?? 800;
+  const msPerChar = options.msPerChar ?? 100;
+  const minTypingMs = options.minTypingMs ?? 1500;
+  const maxTypingMs = options.maxTypingMs ?? 35000;
+  const jitterRatio = options.disableJitter ? 1 : 0.88 + Math.random() * 0.24;
+
+  const rawTyping = (basePauseMs + charCount * msPerChar) * jitterRatio;
+  const typingDelayMs = Math.round(Math.min(maxTypingMs, Math.max(minTypingMs, rawTyping)));
+
+  const minQueueDelayMs = options.minQueueDelayMs ?? 1200;
+  const maxQueueDelayMs = options.maxQueueDelayMs ?? 2600;
+  const queueDelayMs =
+    options.queueDelayMs !== undefined
+      ? Math.max(0, Math.round(options.queueDelayMs))
+      : Math.round(minQueueDelayMs + Math.random() * Math.max(0, maxQueueDelayMs - minQueueDelayMs));
+
+  return {
+    charCount,
+    typingDelayMs,
+    queueDelayMs,
+  };
+}
+
+function isWaConnectionError(err) {
+  const msg = String(err?.message || err || '');
+  return /disconnected|session closed|target closed|protocol error|navigation failed|execution context|not ready|browser has disconnected|wid|econn|connection closed/i.test(
+    msg
+  );
+}
+
 function buildAllocationMessage(template, { period, source, total, allocations }) {
   const grouped = new Map();
   for (const item of allocations) {
@@ -169,7 +206,7 @@ function buildSaldoSummaryMessage(accounts, pockets) {
 }
 
 class WhatsAppService {
-  constructor() {
+  constructor(options = {}) {
     this.client = null;
     this.state = 'disconnected'; // disconnected | initializing | qr_ready | authenticated | ready | error
     this.qrRaw = null;
@@ -179,6 +216,63 @@ class WhatsAppService {
     this.lastError = null;
     this.updatedAt = new Date().toISOString();
     this.executablePath = findBrowserExecutable();
+
+    this.getPool = typeof options.getPool === 'function' ? options.getPool : null;
+    this.sleep = options.sleepFn || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.typingOptions = options.typingOptions || {};
+    this._isProcessingQueue = false;
+    this._activeQueueId = null;
+    this._everConnected = false;
+  }
+
+  attachPool(poolOrGetter) {
+    this.getPool = typeof poolOrGetter === 'function' ? poolOrGetter : () => poolOrGetter;
+    const pool = this._resolvePool();
+    if (!pool) return;
+
+    if (this.isReady()) {
+      this.onClientReadyFlush(pool).catch((err) => {
+        console.warn('[WA Outbox] Gagal flush antrean awal:', err.message);
+      });
+    } else {
+      pool
+        .query(
+          "UPDATE wa_outbox SET status = 'waiting_connection', last_error = ? WHERE status IN ('typing', 'sending')",
+          ['Menunggu koneksi WhatsApp untuk melanjutkan pengiriman']
+        )
+        .catch(() => {});
+    }
+  }
+
+  _resolvePool(poolOverride = null) {
+    if (poolOverride) return poolOverride;
+    if (typeof this.getPool === 'function') {
+      try {
+        return this.getPool();
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  isReady() {
+    return Boolean(this.client && this.state === 'ready');
+  }
+
+  hasAuthSession() {
+    if (this._everConnected || ['initializing', 'qr_ready', 'authenticated', 'ready'].includes(this.state)) {
+      return true;
+    }
+    if (process.env.WA_AUTO_INIT === 'true') {
+      return true;
+    }
+    try {
+      const authPath = path.resolve(process.env.WA_AUTH_PATH || './.wwebjs_auth');
+      return fs.existsSync(authPath) && fs.readdirSync(authPath).length > 0;
+    } catch (_) {
+      return false;
+    }
   }
 
   getStatus() {
@@ -189,6 +283,8 @@ class WhatsAppService {
       connectedName: this.connectedName,
       lastError: this.lastError,
       executablePath: this.executablePath,
+      isProcessingQueue: this._isProcessingQueue,
+      activeQueueId: this._activeQueueId,
       updatedAt: this.updatedAt,
     };
   }
@@ -248,12 +344,18 @@ class WhatsAppService {
 
       client.on('ready', () => {
         this.state = 'ready';
+        this._everConnected = true;
         this.qrRaw = null;
         this.qrDataUrl = null;
         this.lastError = null;
         this.connectedPhone = client.info?.wid?.user || null;
         this.connectedName = client.info?.pushname || 'WhatsApp Terhubung';
         this.updatedAt = new Date().toISOString();
+
+        // Otomatis kirim ulang semua pesan yang tersimpan di kantong saat WA terkoneksi ulang
+        this.onClientReadyFlush().catch((err) => {
+          console.warn('[WA Outbox] Gagal flush otomatis saat ready:', err.message);
+        });
       });
 
       client.on('auth_failure', (msg) => {
@@ -311,70 +413,296 @@ class WhatsAppService {
     return this.getStatus();
   }
 
-  async sendMessage(pool, { recipients, message, messageType = 'manual', sentBy = null, allowSimulation = false }) {
+  async _waitInterruptibly(totalMs) {
+    const stepMs = 1500;
+    let remaining = Math.max(0, Number(totalMs || 0));
+    while (remaining > 0) {
+      if (!this.isReady()) return false;
+      const chunk = Math.min(remaining, stepMs);
+      await this.sleep(chunk);
+      remaining -= chunk;
+    }
+    return this.isReady();
+  }
+
+  async _simulateHumanTyping(chat, totalTypingMs) {
+    const refreshIntervalMs = 18000;
+    let remaining = Math.max(0, Number(totalTypingMs || 0));
+    let elapsedSinceRefresh = refreshIntervalMs; // picu sendStateTyping() langsung di awal
+
+    while (remaining > 0) {
+      if (!this.isReady()) return false;
+      if (chat && elapsedSinceRefresh >= refreshIntervalMs && typeof chat.sendStateTyping === 'function') {
+        try {
+          await chat.sendStateTyping();
+        } catch (_) {
+          // Abaikan jika state typing tidak didukung untuk chat baru
+        }
+        elapsedSinceRefresh = 0;
+      }
+
+      const chunk = Math.min(remaining, 1500);
+      await this.sleep(chunk);
+      remaining -= chunk;
+      elapsedSinceRefresh += chunk;
+    }
+
+    return this.isReady();
+  }
+
+  async onClientReadyFlush(poolOverride = null) {
+    const pool = this._resolvePool(poolOverride);
+    if (!pool || !this.isReady()) return { flushed: false };
+
+    await pool.query(
+      `UPDATE wa_outbox
+       SET status = 'queued', last_error = NULL, next_attempt_at = NULL
+       WHERE status IN ('waiting_connection', 'typing', 'sending')`
+    );
+
+    return this.processQueue(pool);
+  }
+
+  async sendMessage(poolOverride, { recipients, message, messageType = 'manual', sentBy = null, typingOptions = null } = {}) {
+    const pool = this._resolvePool(poolOverride);
+    if (!pool) {
+      return { ok: false, results: [], error: 'Koneksi database untuk antrean WA belum siap' };
+    }
+
     const parsedTargets = parseRecipientList(recipients);
     if (parsedTargets.length === 0) {
       return { ok: false, results: [], error: 'Nomor tujuan WhatsApp belum diisi atau format nomor tidak valid' };
     }
 
+    const readyNow = this.isReady();
+    const initialStatus = readyNow ? 'queued' : 'waiting_connection';
+    const waitingReason = readyNow
+      ? null
+      : 'WhatsApp belum terhubung — pesan disimpan di kantong dan terkirim otomatis saat terkoneksi ulang';
+
     const results = [];
-    for (const target of parsedTargets) {
-      let chatId = target.chatId;
+    for (let i = 0; i < parsedTargets.length; i += 1) {
+      const target = parsedTargets[i];
+      const plan = calculateHumanTypingPlan(message, {
+        ...this.typingOptions,
+        ...(typingOptions || {}),
+      });
 
-      if (this.client && this.state === 'ready') {
-        try {
-          if (!target.isGroup && typeof this.client.getNumberId === 'function') {
-            try {
-              const numberInfo = await this.client.getNumberId(target.digits);
-              if (numberInfo === null) {
-                const msgErr = `Nomor ${target.display} tidak terdaftar di WhatsApp`;
-                await pool.query(
-                  'INSERT INTO wa_logs (recipient, message_type, message_body, status, error_message, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-                  [chatId, messageType, message, 'failed', msgErr, sentBy]
-                );
-                results.push({ recipient: chatId, status: 'failed', error: msgErr });
-                continue;
-              }
-              if (numberInfo?._serialized) {
-                chatId = numberInfo._serialized;
-              }
-            } catch (_) {
-              // Fallback ke chatId standar bila getNumberId bermasalah
-            }
-          }
+      const [ins] = await pool.query(
+        `INSERT INTO wa_outbox
+         (recipient, recipient_display, message_type, message_body, char_count, typing_delay_ms, queue_delay_ms, status, last_error, sent_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          target.chatId,
+          target.display,
+          messageType,
+          message,
+          plan.charCount,
+          plan.typingDelayMs,
+          plan.queueDelayMs,
+          initialStatus,
+          waitingReason,
+          sentBy,
+        ]
+      );
 
-          await this.client.sendMessage(chatId, message);
-          await pool.query(
-            'INSERT INTO wa_logs (recipient, message_type, message_body, status, sent_by) VALUES (?, ?, ?, ?, ?)',
-            [chatId, messageType, message, 'sent', sentBy]
-          );
-          results.push({ recipient: chatId, status: 'sent' });
-        } catch (err) {
-          await pool.query(
-            'INSERT INTO wa_logs (recipient, message_type, message_body, status, error_message, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-            [chatId, messageType, message, 'failed', err.message, sentBy]
-          );
-          results.push({ recipient: chatId, status: 'failed', error: err.message });
-        }
-      } else if (allowSimulation) {
-        await pool.query(
-          'INSERT INTO wa_logs (recipient, message_type, message_body, status, error_message, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-          [chatId, messageType, message, 'simulated', 'WA client belum terhubung — dicatat dalam mode simulasi', sentBy]
-        );
-        results.push({ recipient: chatId, status: 'simulated' });
-      } else {
-        await pool.query(
-          'INSERT INTO wa_logs (recipient, message_type, message_body, status, error_message, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
-          [chatId, messageType, message, 'failed', 'WhatsApp Web JS belum berstatus ready', sentBy]
-        );
-        results.push({ recipient: chatId, status: 'failed', error: 'WhatsApp Web JS belum terhubung' });
-      }
+      results.push({
+        queue_id: ins.insertId,
+        recipient: target.chatId,
+        recipient_display: target.display,
+        status: initialStatus,
+        char_count: plan.charCount,
+        typing_delay_ms: plan.typingDelayMs,
+        queue_delay_ms: plan.queueDelayMs,
+      });
+    }
+
+    if (readyNow) {
+      // Jalankan antrean di background agar request HTTP tetap cepat & mengirim bertahap sesuai durasi ketik
+      this.processQueue(pool).catch((err) => {
+        console.warn('[WA Outbox] Error saat memproses antrean:', err.message);
+      });
     }
 
     return {
-      ok: results.some((r) => r.status === 'sent' || r.status === 'simulated'),
+      ok: true,
+      queued: true,
+      connected: readyNow,
+      state: this.state,
       results,
     };
+  }
+
+  async _deliverQueueItem(pool, item) {
+    let chatId = item.recipient;
+
+    // 1. Jeda antrean pengiriman sebelum mulai mengetik
+    const stillConnectedAfterGap = await this._waitInterruptibly(item.queue_delay_ms);
+    if (!stillConnectedAfterGap) {
+      await pool.query(
+        "UPDATE wa_outbox SET status = 'waiting_connection', last_error = ? WHERE id = ?",
+        ['WhatsApp terputus sebelum pengiriman dimulai — menunggu koneksi ulang', item.id]
+      );
+      return { abortedOffline: true };
+    }
+
+    // 2. Validasi nomor terdaftar (untuk non-grup)
+    const isGroup = String(chatId).endsWith('@g.us');
+    if (!isGroup && typeof this.client.getNumberId === 'function') {
+      try {
+        const digits = String(item.recipient_display || chatId).replace(/@.*$/, '');
+        const numberInfo = await this.client.getNumberId(digits);
+        if (numberInfo === null) {
+          const msgErr = `Nomor ${item.recipient_display || digits} tidak terdaftar di WhatsApp`;
+          await pool.query("UPDATE wa_outbox SET status = 'failed', last_error = ? WHERE id = ?", [msgErr, item.id]);
+          await pool.query(
+            'INSERT INTO wa_logs (recipient, message_type, message_body, status, error_message, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
+            [chatId, item.message_type, item.message_body, 'failed', msgErr, item.sent_by]
+          );
+          return { delivered: false, permanentFail: true };
+        }
+        if (numberInfo?._serialized) {
+          chatId = numberInfo._serialized;
+        }
+      } catch (err) {
+        if (!this.isReady() || isWaConnectionError(err)) {
+          await pool.query(
+            "UPDATE wa_outbox SET status = 'waiting_connection', last_error = ? WHERE id = ?",
+            [`Koneksi WA terputus: ${err.message}`, item.id]
+          );
+          return { abortedOffline: true };
+        }
+        // Fallback ke chatId standar jika error non-koneksi dari getNumberId
+      }
+    }
+
+    // 3. Simulasi indikator mengetik ("sedang mengetik...") selama durasi sesuai panjang huruf
+    await pool.query("UPDATE wa_outbox SET status = 'typing', last_error = NULL WHERE id = ?", [item.id]);
+
+    let chat = null;
+    if (typeof this.client.getChatById === 'function') {
+      try {
+        chat = await this.client.getChatById(chatId);
+      } catch (_) {
+        chat = null;
+      }
+    }
+
+    const stillConnectedAfterTyping = await this._simulateHumanTyping(chat, item.typing_delay_ms);
+    if (!stillConnectedAfterTyping) {
+      await pool.query(
+        "UPDATE wa_outbox SET status = 'waiting_connection', last_error = ? WHERE id = ?",
+        ['Koneksi WA terputus saat simulasi mengetik — menunggu koneksi ulang', item.id]
+      );
+      return { abortedOffline: true };
+    }
+
+    // 4. Hentikan status mengetik lalu kirim pesan
+    await pool.query("UPDATE wa_outbox SET status = 'sending' WHERE id = ?", [item.id]);
+
+    if (chat && typeof chat.clearState === 'function') {
+      try {
+        await chat.clearState();
+      } catch (_) {}
+    }
+
+    try {
+      await this.client.sendMessage(chatId, item.message_body);
+      await pool.query(
+        "UPDATE wa_outbox SET status = 'sent', sent_at = NOW(), last_error = NULL WHERE id = ?",
+        [item.id]
+      );
+      await pool.query(
+        'INSERT INTO wa_logs (recipient, message_type, message_body, status, sent_by) VALUES (?, ?, ?, ?, ?)',
+        [chatId, item.message_type, item.message_body, 'sent', item.sent_by]
+      );
+      return { delivered: true };
+    } catch (err) {
+      if (!this.isReady() || isWaConnectionError(err)) {
+        await pool.query(
+          "UPDATE wa_outbox SET status = 'waiting_connection', last_error = ? WHERE id = ?",
+          [`Tersimpan di kantong (${err.message})`, item.id]
+        );
+        return { abortedOffline: true };
+      }
+
+      const nextRetry = Number(item.retry_count || 0) + 1;
+      const maxRetries = Number(item.max_retries || 5);
+      if (nextRetry < maxRetries) {
+        const delaySec = nextRetry * 15;
+        await pool.query(
+          `UPDATE wa_outbox
+           SET status = 'queued',
+               retry_count = ?,
+               next_attempt_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
+               last_error = ?
+           WHERE id = ?`,
+          [nextRetry, delaySec, err.message, item.id]
+        );
+      } else {
+        await pool.query(
+          "UPDATE wa_outbox SET status = 'failed', retry_count = ?, last_error = ? WHERE id = ?",
+          [nextRetry, err.message, item.id]
+        );
+        await pool.query(
+          'INSERT INTO wa_logs (recipient, message_type, message_body, status, error_message, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
+          [chatId, item.message_type, item.message_body, 'failed', err.message, item.sent_by]
+        );
+      }
+      return { delivered: false };
+    }
+  }
+
+  async processQueue(poolOverride = null) {
+    const pool = this._resolvePool(poolOverride);
+    if (!pool || this._isProcessingQueue || !this.isReady()) {
+      return { processed: 0, sent: 0, abortedOffline: !this.isReady() };
+    }
+
+    this._isProcessingQueue = true;
+    let processed = 0;
+    let sent = 0;
+    let abortedOffline = false;
+
+    try {
+      // Pastikan item yang tertinggal status 'waiting_connection' langsung siap kirim saat WA sudah ready
+      await pool.query(
+        `UPDATE wa_outbox
+         SET status = 'queued', last_error = NULL, next_attempt_at = NULL
+         WHERE status = 'waiting_connection'`
+      );
+
+      while (this.isReady()) {
+        const [rows] = await pool.query(
+          `SELECT *
+           FROM wa_outbox
+           WHERE status = 'queued'
+             AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
+           ORDER BY id ASC
+           LIMIT 1`
+        );
+
+        if (!rows || rows.length === 0) break;
+
+        const item = rows[0];
+        this._activeQueueId = item.id;
+        processed += 1;
+
+        const outcome = await this._deliverQueueItem(pool, item);
+        if (outcome.delivered) {
+          sent += 1;
+        }
+        if (outcome.abortedOffline) {
+          abortedOffline = true;
+          break;
+        }
+      }
+    } finally {
+      this._isProcessingQueue = false;
+      this._activeQueueId = null;
+    }
+
+    return { processed, sent, abortedOffline };
   }
 }
 
@@ -385,6 +713,8 @@ module.exports = {
   normalizePhoneDisplay,
   parseRecipientList,
   normalizeRecipientString,
+  calculateHumanTypingPlan,
+  isWaConnectionError,
   buildAllocationMessage,
   buildSaldoSummaryMessage,
   findBrowserExecutable,

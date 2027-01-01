@@ -170,6 +170,28 @@ CREATE TABLE IF NOT EXISTS `wa_logs` (
   KEY `idx_walogs_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 9b. Kantong Antrean Pengiriman WhatsApp (Queue + Auto-Send Saat Terkoneksi Ulang)
+CREATE TABLE IF NOT EXISTS `wa_outbox` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `recipient` VARCHAR(100) NOT NULL,
+  `recipient_display` VARCHAR(64) NOT NULL,
+  `message_type` VARCHAR(50) NOT NULL DEFAULT 'manual',
+  `message_body` TEXT NOT NULL,
+  `char_count` INT NOT NULL DEFAULT 0,
+  `typing_delay_ms` INT NOT NULL DEFAULT 0,
+  `queue_delay_ms` INT NOT NULL DEFAULT 0,
+  `status` ENUM('queued', 'waiting_connection', 'typing', 'sending', 'sent', 'failed', 'cancelled') NOT NULL DEFAULT 'queued',
+  `retry_count` INT NOT NULL DEFAULT 0,
+  `max_retries` INT NOT NULL DEFAULT 5,
+  `last_error` TEXT NULL,
+  `sent_by` INT NULL,
+  `next_attempt_at` DATETIME NULL,
+  `sent_at` DATETIME NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY `idx_waoutbox_status` (`status`, `next_attempt_at`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 10. Audit Log Aktivitas
 CREATE TABLE IF NOT EXISTS `audit_logs` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
