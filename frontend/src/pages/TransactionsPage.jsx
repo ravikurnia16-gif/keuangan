@@ -486,19 +486,19 @@ export default function TransactionsPage() {
       <div className="card">
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Buku Kas & Riwayat Mutasi</h3>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ position: 'relative' }}>
-              <Search size={15} style={{ position: 'absolute', left: 10, top: 10, color: '#94a3b8' }} />
+          <div className="filter-bar">
+            <div className="filter-control" style={{ position: 'relative', width: 185 }}>
+              <Search size={15} style={{ position: 'absolute', left: 10, top: 11, color: '#94a3b8' }} />
               <input
                 className="input"
-                style={{ paddingLeft: 32, width: 185 }}
+                style={{ paddingLeft: 32 }}
                 placeholder="Cari keterangan..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
             <select
-              className="select"
+              className="select filter-control"
               style={{ width: 205 }}
               value={filterAccount}
               onChange={(e) => {
@@ -511,7 +511,7 @@ export default function TransactionsPage() {
                 <option key={acc.id} value={acc.id}>{acc.name}</option>
               ))}
             </select>
-            <select className="select" style={{ width: 210 }} value={filterPocket} onChange={(e) => setFilterPocket(e.target.value)}>
+            <select className="select filter-control" style={{ width: 210 }} value={filterPocket} onChange={(e) => setFilterPocket(e.target.value)}>
               <option value="">Semua Sub-Kantong</option>
               {filterSubPockets.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -521,7 +521,7 @@ export default function TransactionsPage() {
             </select>
             <input
               type="month"
-              className="input"
+              className="input filter-control"
               style={{ width: 155 }}
               value={filterMonth}
               onChange={(e) => setFilterMonth(e.target.value)}

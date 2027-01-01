@@ -331,7 +331,7 @@ export default function WaScheduleManager() {
           )}
 
           {form.schedule_type === 'custom' && (
-            <div className="field" style={{ gridColumn: 'span 2' }}>
+            <div className="field col-span-2">
               <label>Isi Pesan WhatsApp Custom</label>
               <input
                 className="input"

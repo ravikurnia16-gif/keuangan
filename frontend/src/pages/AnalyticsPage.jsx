@@ -51,7 +51,9 @@ export default function AnalyticsPage() {
             Visualisasi arus kas bulanan, realisasi anggaran per kantong, sebaran rekening, dan proyeksi tabungan target.
           </p>
         </div>
-        <input type="month" className="input" style={{ width: 170 }} value={month} onChange={(e) => setMonth(e.target.value)} />
+        <div className="page-actions">
+          <input type="month" className="input filter-control" style={{ width: 170 }} value={month} onChange={(e) => setMonth(e.target.value)} />
+        </div>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
@@ -90,11 +92,12 @@ export default function AnalyticsPage() {
                   dataKey="total_balance"
                   nameKey="bank_label"
                   cx="50%"
-                  cy="50%"
-                  innerRadius={62}
-                  outerRadius={100}
+                  cy="48%"
+                  innerRadius={54}
+                  outerRadius={88}
                   paddingAngle={3}
-                  label={({ bank_label, percent }) => `${bank_label} (${Math.round(percent * 100)}%)`}
+                  labelLine={false}
+                  label={({ percent }) => (percent > 0.04 ? `${Math.round(percent * 100)}%` : '')}
                 >
                   {accounts.map((acc) => (
                     <Cell key={acc.id} fill={acc.color || '#0f766e'} />

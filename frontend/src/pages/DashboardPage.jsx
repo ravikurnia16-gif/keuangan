@@ -69,10 +69,10 @@ export default function DashboardPage() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+        <div className="page-actions">
           <input
             type="month"
-            className="input"
+            className="input filter-control"
             style={{ width: 165 }}
             value={month}
             onChange={(e) => setMonth(e.target.value)}

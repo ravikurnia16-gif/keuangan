@@ -124,7 +124,7 @@ export default function LoginPage() {
             <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', marginBottom: 8 }}>
               AKUN UJI LOCALHOST (KLIK UNTUK ISI OTOMATIS)
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div className="grid-2" style={{ gap: 10 }}>
               <button type="button" className="btn btn-outline btn-sm" onClick={() => fillDemo('admin')}>
                 Admin (admin / admin123)
               </button>

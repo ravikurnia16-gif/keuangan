@@ -435,7 +435,7 @@ export default function SettingsPage() {
             Sesuaikan rekening, kantong, sub-kantong, dan anggaran bulanan Anda sendiri sesuai kebutuhan masing-masing.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div className="page-actions">
           <button type="button" className="btn btn-outline" onClick={handleExportBackup}>
             <Download size={16} /> Export Backup JSON
           </button>

@@ -73,7 +73,7 @@ export default function PwaInstallButton({ compact = false }) {
         }}
         title="Pasang aplikasi ke layar utama HP / Desktop"
       >
-        <Download size={15} /> Install Aplikasi
+        <Download size={15} /> {compact ? <>Install<span className="hide-xs"> Aplikasi</span></> : 'Install Aplikasi'}
       </button>
 
       {showGuideModal && (

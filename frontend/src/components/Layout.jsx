@@ -27,9 +27,12 @@ export default function Layout() {
   }
 
   const navClass = ({ isActive }) => `nav-link${isActive ? ' active' : ''}`;
+  const bottomNavClass = ({ isActive }) => `mobile-bottom-link${isActive ? ' active' : ''}`;
 
   return (
     <div className="app-shell">
+      {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
+
       <aside className={`sidebar${sidebarOpen ? ' open' : ''}`}>
         <div className="sidebar-brand">
           <div className="brand-icon">
@@ -102,19 +105,21 @@ export default function Layout() {
 
       <div className="main-area">
         <header className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <button type="button" className="mobile-menu-btn" onClick={() => setSidebarOpen(true)}>
+          <div className="topbar-left">
+            <button type="button" className="mobile-menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Buka menu">
               <Menu size={18} />
             </button>
-            <span style={{ fontSize: 13.5, fontWeight: 600, color: '#475569' }}>
-              Sistem Informasi Keuangan Multi-Kantong · Ruang Keuangan: {user?.full_name}
+            <span className="topbar-title">
+              <span className="hide-xs">Sistem Keuangan Multi-Kantong · </span>
+              {user?.full_name || user?.username}
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="topbar-right">
             <PwaInstallButton compact />
             <span className={`badge ${isAdmin ? 'badge-green' : 'badge-blue'}`}>
               <ShieldCheck size={13} />
-              {isAdmin ? 'Hak Akses Admin' : 'Hak Akses User'}
+              <span className="hide-xs">{isAdmin ? 'Hak Akses Admin' : 'Hak Akses User'}</span>
+              <span className="show-xs-only">{isAdmin ? 'Admin' : 'User'}</span>
             </span>
           </div>
         </header>
@@ -122,6 +127,30 @@ export default function Layout() {
         <main className="page-content">
           <Outlet />
         </main>
+
+        {/* Navigasi Bawah Khusus Layar HP */}
+        <nav className="mobile-bottom-nav" aria-label="Navigasi Cepat HP">
+          <NavLink to="/" end className={bottomNavClass}>
+            <LayoutDashboard size={18} />
+            <span>Beranda</span>
+          </NavLink>
+          <NavLink to="/input-bulanan" className={bottomNavClass}>
+            <WalletCards size={18} />
+            <span>Gajian</span>
+          </NavLink>
+          <NavLink to="/transaksi" className={bottomNavClass}>
+            <ArrowLeftRight size={18} />
+            <span>Transaksi</span>
+          </NavLink>
+          <NavLink to="/grafik" className={bottomNavClass}>
+            <BarChart3 size={18} />
+            <span>Grafik</span>
+          </NavLink>
+          <NavLink to="/pengaturan" className={bottomNavClass}>
+            <Settings size={18} />
+            <span>Atur</span>
+          </NavLink>
+        </nav>
       </div>
     </div>
   );
