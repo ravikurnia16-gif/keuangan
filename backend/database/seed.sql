@@ -111,3 +111,9 @@ VALUES
 (44, 1, 5, NULL, 'expense', 75000, 0, '2026-12-15', NULL, 'Sosial', 'Infak & sedekah bulanan Des', 1),
 (45, 1, 6, NULL, 'expense', 420000, 70000, '2026-12-28', NULL, 'Pribadi', 'Pulsa, kuota & keperluan pribadi Des', 1),
 (46, 1, 9, NULL, 'expense', 45000, 155000, '2026-12-22', NULL, 'Rumah', 'Ganti keran kamar mandi bocor', 1);
+
+-- Jadwal Pengingat Otomatis WhatsApp Default (User #1)
+INSERT IGNORE INTO `wa_schedules` (`id`, `user_id`, `title`, `schedule_type`, `recipient_phone`, `run_day`, `run_hour`, `run_minute`, `days_before_due`, `custom_message`, `is_active`) VALUES
+(1, 1, 'Pengingat Tagihan Wajib (H-3 Jatuh Tempo)', 'bill_due', NULL, NULL, 8, 0, 3, NULL, 1),
+(2, 1, 'Rekap Belanja Dapur Mingguan (Tiap Minggu)', 'weekly_kitchen', NULL, 0, 19, 0, 0, NULL, 1),
+(3, 1, 'Pengingat Input Uang Bulanan (Tgl 1)', 'monthly_salary', NULL, 1, 9, 0, 0, NULL, 1);

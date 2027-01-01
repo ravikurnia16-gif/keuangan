@@ -77,6 +77,47 @@ async function migrateExistingSchemaIfNeeded(executor, dbName) {
     await executor.query('ALTER TABLE `app_settings` ADD COLUMN `user_id` INT NOT NULL DEFAULT 1 FIRST');
     await executor.query('ALTER TABLE `app_settings` DROP PRIMARY KEY, ADD PRIMARY KEY (`user_id`, `setting_key`)');
   }
+
+  // 7. wa_schedules table (scheduler pengingat otomatis via WA)
+  const [schedTable] = await executor.query(
+    'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
+    [dbName, 'wa_schedules']
+  );
+  if (schedTable.length === 0) {
+    await executor.query(`
+      CREATE TABLE IF NOT EXISTS \`wa_schedules\` (
+        \`id\` INT AUTO_INCREMENT PRIMARY KEY,
+        \`user_id\` INT NOT NULL,
+        \`title\` VARCHAR(120) NOT NULL,
+        \`schedule_type\` ENUM('bill_due', 'weekly_kitchen', 'monthly_salary', 'custom') NOT NULL DEFAULT 'bill_due',
+        \`recipient_phone\` VARCHAR(120) NULL,
+        \`run_day\` TINYINT NULL,
+        \`run_hour\` TINYINT NOT NULL DEFAULT 8,
+        \`run_minute\` TINYINT NOT NULL DEFAULT 0,
+        \`days_before_due\` TINYINT NOT NULL DEFAULT 3,
+        \`custom_message\` TEXT NULL,
+        \`is_active\` TINYINT(1) NOT NULL DEFAULT 1,
+        \`last_run_date\` DATE NULL,
+        \`last_status\` VARCHAR(40) NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY \`idx_wasched_user\` (\`user_id\`),
+        CONSTRAINT \`fk_wasched_user\` FOREIGN KEY (\`user_id\`) REFERENCES \`users\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    const [allUsers] = await executor.query('SELECT id FROM users');
+    for (const u of allUsers) {
+      await executor.query(
+        `INSERT INTO wa_schedules (user_id, title, schedule_type, recipient_phone, run_day, run_hour, run_minute, days_before_due, is_active)
+         VALUES
+         (?, 'Pengingat Tagihan Rutin (H-3 Jatuh Tempo)', 'bill_due', NULL, NULL, 8, 0, 3, 1),
+         (?, 'Rekap Belanja Mingguan (Tiap Minggu)', 'weekly_kitchen', NULL, 0, 19, 0, 0, 1),
+         (?, 'Pengingat Input Gaji Bulanan (Tgl 1)', 'monthly_salary', NULL, 1, 9, 0, 0, 1)`,
+        [u.id, u.id, u.id]
+      );
+    }
+  }
 }
 
 async function syncEnvAdminAccount(executor) {

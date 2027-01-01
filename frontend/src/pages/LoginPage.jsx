@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { WalletCards, Lock, User, AlertCircle, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import PwaInstallButton from '../components/PwaInstallButton';
 
 export default function LoginPage() {
   const { user, login } = useAuth();
@@ -111,10 +112,11 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div style={{ textAlign: 'center', marginTop: 14 }}>
+        <div style={{ textAlign: 'center', marginTop: 14, display: 'grid', gap: 8 }}>
           <Link to="/register" className="btn btn-outline" style={{ width: '100%' }}>
             <UserPlus size={16} /> Belum punya akun? Daftar & Atur Kantong Sendiri
           </Link>
+          <PwaInstallButton />
         </div>
 
         {isLocalhost && (

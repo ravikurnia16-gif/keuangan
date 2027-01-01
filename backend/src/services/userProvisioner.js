@@ -101,6 +101,18 @@ async function provisionUserWorkspace(executor, userId, template = 'family_13', 
       [userId, k, v, desc]
     );
   }
+
+  const [existingScheds] = await executor.query('SELECT id FROM wa_schedules WHERE user_id = ? LIMIT 1', [userId]);
+  if (existingScheds.length === 0) {
+    await executor.query(
+      `INSERT INTO wa_schedules (user_id, title, schedule_type, recipient_phone, run_day, run_hour, run_minute, days_before_due, is_active)
+       VALUES
+       (?, 'Pengingat Tagihan Rutin (H-3 Jatuh Tempo)', 'bill_due', NULL, NULL, 8, 0, 3, 1),
+       (?, 'Rekap Belanja Mingguan (Tiap Minggu)', 'weekly_kitchen', NULL, 0, 19, 0, 0, 1),
+       (?, 'Pengingat Input Gaji Bulanan (Tgl 1)', 'monthly_salary', NULL, 1, 9, 0, 0, 1)`,
+      [userId, userId, userId]
+    );
+  }
 }
 
 module.exports = {

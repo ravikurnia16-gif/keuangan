@@ -57,6 +57,16 @@ ${listenDirectives}
             proxy_read_timeout 120s;
         }
 
+        location = /sw.js {
+            add_header Cache-Control "no-cache, no-store, must-revalidate";
+            try_files $uri =404;
+        }
+
+        location = /manifest.webmanifest {
+            add_header Cache-Control "no-cache";
+            try_files $uri =404;
+        }
+
         location /assets/ {
             expires 30d;
             add_header Cache-Control "public, immutable";

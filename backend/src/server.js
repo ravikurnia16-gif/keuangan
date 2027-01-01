@@ -3,6 +3,7 @@ const { createApp } = require('./app');
 const { getPool, getDbConfigFromEnv } = require('./config/db');
 const { ensureDatabaseSchemaAndSeed } = require('./db/init');
 const { WhatsAppService } = require('./services/whatsappService');
+const { startWaScheduler } = require('./services/waScheduler');
 
 const PORT = Number(process.env.INTERNAL_API_PORT || process.env.PORT || 5000);
 
@@ -44,6 +45,8 @@ async function start() {
       console.error('[WA] Gagal auto-init:', err.message);
     });
   }
+
+  startWaScheduler({ getPool, waService, intervalMs: 60000 });
 }
 
 start();

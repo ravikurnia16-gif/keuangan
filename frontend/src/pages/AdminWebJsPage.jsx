@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { QrCode, RefreshCw, Power, Send, Save, CheckCircle2, AlertCircle, Smartphone } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import WaScheduleManager from '../components/WaScheduleManager';
 
 const STATE_LABELS = {
   disconnected: { text: 'Belum Terhubung', badge: 'badge-slate' },
@@ -377,6 +378,9 @@ export default function AdminWebJsPage() {
           <Save size={16} /> Simpan Pengaturan WhatsApp
         </button>
       </form>
+
+      {/* Scheduler Pengingat Otomatis via WA */}
+      <WaScheduleManager />
 
       {/* Log Pengiriman WA */}
       <div className="card">

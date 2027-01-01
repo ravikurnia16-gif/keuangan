@@ -15,6 +15,7 @@ const createAnalyticsRouter = require('./routes/analytics');
 const createSettingsRouter = require('./routes/settings');
 const createUsersRouter = require('./routes/users');
 const createWhatsAppRouter = require('./routes/whatsapp');
+const createSchedulesRouter = require('./routes/schedules');
 
 function createApp({ getPool = defaultGetPool, waService = new WhatsAppService() } = {}) {
   const app = express();
@@ -71,6 +72,7 @@ function createApp({ getPool = defaultGetPool, waService = new WhatsAppService()
   app.use('/api/settings', authMiddleware, createSettingsRouter({ getPool }));
   app.use('/api/users', authMiddleware, requireRole('admin'), createUsersRouter({ getPool }));
   app.use('/api/whatsapp', authMiddleware, requireRole('admin'), createWhatsAppRouter({ getPool, waService }));
+  app.use('/api/schedules', authMiddleware, createSchedulesRouter({ getPool, waService }));
 
   // Error handler
   app.use((err, req, res, _next) => {

@@ -16,6 +16,7 @@ import {
 import { apiRequest } from '../lib/api';
 import { formatRupiah } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
+import WaScheduleManager from '../components/WaScheduleManager';
 
 export default function SettingsPage() {
   const { user, refreshUser } = useAuth();
@@ -1078,6 +1079,11 @@ export default function SettingsPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Jadwal Pengingat Otomatis WhatsApp milik User */}
+      <div style={{ marginTop: 22 }}>
+        <WaScheduleManager />
       </div>
     </div>
   );

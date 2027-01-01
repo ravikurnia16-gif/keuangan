@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import PwaInstallButton from './PwaInstallButton';
 
 export default function Layout() {
   const { user, logout, isAdmin } = useAuth();
@@ -110,6 +111,7 @@ export default function Layout() {
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <PwaInstallButton compact />
             <span className={`badge ${isAdmin ? 'badge-green' : 'badge-blue'}`}>
               <ShieldCheck size={13} />
               {isAdmin ? 'Hak Akses Admin' : 'Hak Akses User'}

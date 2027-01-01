@@ -181,3 +181,24 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY `idx_audit_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 11. Jadwal Pengingat Otomatis WhatsApp (per User)
+CREATE TABLE IF NOT EXISTS `wa_schedules` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `user_id` INT NOT NULL,
+  `title` VARCHAR(120) NOT NULL,
+  `schedule_type` ENUM('bill_due', 'weekly_kitchen', 'monthly_salary', 'custom') NOT NULL DEFAULT 'bill_due',
+  `recipient_phone` VARCHAR(120) NULL,
+  `run_day` TINYINT NULL COMMENT 'Untuk weekly_kitchen: 0=Minggu..6=Sabtu; untuk monthly_salary/custom: tanggal 1..31 (NULL=setiap hari)',
+  `run_hour` TINYINT NOT NULL DEFAULT 8,
+  `run_minute` TINYINT NOT NULL DEFAULT 0,
+  `days_before_due` TINYINT NOT NULL DEFAULT 3,
+  `custom_message` TEXT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `last_run_date` DATE NULL,
+  `last_status` VARCHAR(40) NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY `idx_wasched_user` (`user_id`),
+  CONSTRAINT `fk_wasched_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
