@@ -149,6 +149,10 @@ test('Seed SQL contains exact Rp4.500.000 sum across 13 pockets and has no hardc
   assert.equal(matches.length, 13, 'Harus ada tepat 13 kantong pada seed.sql');
   const total = matches.reduce((sum, m) => sum + Number(m[1]), 0);
   assert.equal(total, 4500000, 'Total alokasi bulanan 13 kantong harus tepat Rp4.500.000');
+
+  assert.equal(seedSql.includes('monthly_income_batches'), false, 'seed.sql tidak boleh berisi batch dummy');
+  assert.equal(seedSql.includes('pocket_transactions'), false, 'seed.sql tidak boleh berisi transaksi dummy');
+  assert.equal(seedSql.includes('user@keluarga.local'), false, 'seed.sql tidak boleh berisi akun user dummy');
 });
 
 test('getDbConfigFromEnv parses DATABASE_URL cleanly', () => {
@@ -269,4 +273,56 @@ test('Register, Role Guard, Per-User Pocket Creation, and Auto-Split API work en
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('cleanupSeedDummyData removes initial seed dummy records once and keeps system clean on next boots', async () => {
+  const { cleanupSeedDummyData } = require('../src/db/init');
+  let cleanedFlag = null;
+  let dummyBatchesDeleted = 0;
+  let balancesRecalculated = 0;
+  let dummyUserDeleted = 0;
+
+  const fakeExecutor = {
+    async query(sql, params = []) {
+      const s = sql.trim().replace(/\s+/g, ' ');
+      if (s.startsWith('SELECT id FROM users WHERE role')) return [[{ id: 1 }]];
+      if (s.includes("setting_key = 'seed_dummy_cleaned_v1'")) {
+        return [cleanedFlag ? [{ setting_value: cleanedFlag }] : []];
+      }
+      if (s.startsWith('SELECT id FROM monthly_income_batches')) {
+        return [!cleanedFlag && Number(params[0]) === 1 ? [{ id: 1 }, { id: 2 }] : []];
+      }
+      if (s.startsWith('DELETE FROM monthly_income_batches')) {
+        dummyBatchesDeleted += params.length - 1;
+        return [{ affectedRows: params.length - 1 }];
+      }
+      if (s.startsWith('UPDATE pockets p')) {
+        balancesRecalculated += 1;
+        return [{ affectedRows: 13 }];
+      }
+      if (s.startsWith('SELECT id FROM users WHERE username')) {
+        return [dummyUserDeleted ? [] : [{ id: 2 }]];
+      }
+      if (s.startsWith('DELETE FROM users WHERE id = ?')) {
+        dummyUserDeleted += 1;
+        return [{ affectedRows: 1 }];
+      }
+      if (s.startsWith('INSERT INTO app_settings')) {
+        cleanedFlag = '1';
+        return [{ affectedRows: 1 }];
+      }
+      return [[]];
+    },
+  };
+
+  const firstRun = await cleanupSeedDummyData(fakeExecutor);
+  assert.equal(firstRun.cleaned, true);
+  assert.equal(dummyBatchesDeleted, 2);
+  assert.equal(balancesRecalculated, 1);
+  assert.equal(dummyUserDeleted, 1);
+  assert.equal(cleanedFlag, '1');
+
+  const secondRun = await cleanupSeedDummyData(fakeExecutor);
+  assert.equal(secondRun.cleaned, false);
+  assert.equal(secondRun.reason, 'already_cleaned');
 });

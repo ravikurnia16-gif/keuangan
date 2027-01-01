@@ -30,14 +30,9 @@ export default function LoginPage() {
     }
   }
 
-  function fillDemo(role) {
-    if (role === 'admin') {
-      setUsername('admin');
-      setPassword('admin123');
-    } else {
-      setUsername('user');
-      setPassword('user123');
-    }
+  function fillDemoAdmin() {
+    setUsername('admin');
+    setPassword('admin123');
   }
 
   const isLocalhost =
@@ -122,16 +117,11 @@ export default function LoginPage() {
         {isLocalhost && (
           <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', marginBottom: 8 }}>
-              AKUN UJI LOCALHOST (KLIK UNTUK ISI OTOMATIS)
+              AKUN ADMIN LOCALHOST
             </div>
-            <div className="grid-2" style={{ gap: 10 }}>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => fillDemo('admin')}>
-                Admin (admin / admin123)
-              </button>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => fillDemo('user')}>
-                User (user / user123)
-              </button>
-            </div>
+            <button type="button" className="btn btn-outline btn-sm" style={{ width: '100%' }} onClick={fillDemoAdmin}>
+              Isi Akun Admin (admin / admin123)
+            </button>
           </div>
         )}
       </div>

@@ -287,9 +287,150 @@ async function ensureDatabaseSchemaAndSeed(poolOverride = null) {
     await provisionUserWorkspace(executor, u.id, 'family_13', u.full_name || u.username);
   }
 
+  await cleanupSeedDummyData(executor);
+
   if (tempConnection) {
     await tempConnection.end();
   }
+}
+
+const SEED_DUMMY_DESCRIPTIONS = [
+  'Bayar listrik, air, dan internet Nov',
+  'BBM Vario 2012 & Vega 2004 Nov',
+  'Beli susu formula anak kedua Nov',
+  'Belanja dapur minggu ke-1 Nov',
+  'Belanja dapur minggu ke-2 Nov',
+  'Belanja dapur minggu ke-3 Nov',
+  'Belanja dapur minggu ke-4 Nov',
+  'Infak & sedekah bulanan Nov',
+  'Pulsa, kuota & keperluan pribadi Nov',
+  'Ganti oli & servis ringan Honda Vario 2012',
+  'Bayar listrik, air, dan internet Des',
+  'BBM Vario 2012 & Vega 2004 Des',
+  'Beli susu formula anak kedua Des',
+  'Belanja dapur minggu ke-1 Des',
+  'Belanja dapur minggu ke-2 Des',
+  'Belanja dapur minggu ke-3 Des',
+  'Belanja dapur minggu ke-4 Des',
+  'Infak & sedekah bulanan Des',
+  'Pulsa, kuota & keperluan pribadi Des',
+  'Ganti keran kamar mandi bocor',
+];
+
+async function cleanupSeedDummyData(executor) {
+  const [admins] = await executor.query("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1");
+  if (!admins || admins.length === 0) return { cleaned: false, reason: 'no_admin' };
+  const adminId = Number(admins[0].id);
+
+  const [flagRows] = await executor.query(
+    "SELECT setting_value FROM app_settings WHERE user_id = ? AND setting_key = 'seed_dummy_cleaned_v1' LIMIT 1",
+    [adminId]
+  );
+  if (flagRows && flagRows.length > 0 && flagRows[0].setting_value === '1') {
+    return { cleaned: false, reason: 'already_cleaned' };
+  }
+
+  // 1. Cari & hapus batch gaji dummy Nov & Des 2026 milik admin
+  const [dummyBatches] = await executor.query(
+    `SELECT id FROM monthly_income_batches
+     WHERE user_id = ?
+       AND period_month IN ('2026-11', '2026-12')
+       AND source_name IN ('Gaji Bulanan November', 'Gaji Bulanan Desember')
+       AND total_amount = 4500000
+       AND split_mode = 'fixed_surplus'`,
+    [adminId]
+  );
+  const dummyBatchIds = dummyBatches.map((b) => Number(b.id));
+
+  if (dummyBatchIds.length > 0) {
+    const placeholders = dummyBatchIds.map(() => '?').join(', ');
+    await executor.query(
+      `DELETE FROM pocket_transactions WHERE user_id = ? AND batch_id IN (${placeholders})`,
+      [adminId, ...dummyBatchIds]
+    );
+  }
+
+  const descPlaceholders = SEED_DUMMY_DESCRIPTIONS.map(() => '?').join(', ');
+  await executor.query(
+    `DELETE FROM pocket_transactions
+     WHERE user_id = ?
+       AND tx_date BETWEEN '2026-11-01' AND '2026-12-31'
+       AND (
+         description LIKE 'Alokasi Gaji 2026-11:%'
+         OR description LIKE 'Alokasi Gaji 2026-12:%'
+         OR description IN (${descPlaceholders})
+       )`,
+    [adminId, ...SEED_DUMMY_DESCRIPTIONS]
+  );
+
+  if (dummyBatchIds.length > 0) {
+    const placeholders = dummyBatchIds.map(() => '?').join(', ');
+    await executor.query(
+      `DELETE FROM monthly_income_batches WHERE user_id = ? AND id IN (${placeholders})`,
+      [adminId, ...dummyBatchIds]
+    );
+  }
+
+  // 2. Hitung ulang saldo setiap kantong admin dari transaksi asli yang tersisa (menjadi Rp0 jika kosong)
+  await executor.query(
+    `UPDATE pockets p
+     LEFT JOIN (
+       SELECT pocket_id,
+              SUM(
+                CASE
+                  WHEN tx_type IN ('allocation', 'income', 'transfer_in', 'adjustment') THEN amount
+                  WHEN tx_type IN ('expense', 'transfer_out') THEN -amount
+                  ELSE 0
+                END
+              ) AS calc_balance
+       FROM pocket_transactions
+       WHERE user_id = ?
+       GROUP BY pocket_id
+     ) t ON t.pocket_id = p.id
+     SET p.current_balance = COALESCE(t.calc_balance, 0)
+     WHERE p.user_id = ?`,
+    [adminId, adminId]
+  );
+
+  // 3. Reset status terbayar dummy 2026-12 pada daftar tagihan admin
+  await executor.query(
+    "UPDATE bill_items SET last_paid_month = NULL WHERE user_id = ? AND last_paid_month = '2026-12'",
+    [adminId]
+  );
+
+  // 4. Hapus akun dummy bawaan 'user' hanya bila belum pernah dipakai transaksi
+  const [dummyUsers] = await executor.query(
+    "SELECT id FROM users WHERE username = 'user' AND email = 'user@keluarga.local' AND phone_wa = '6281200000002' LIMIT 1"
+  );
+  if (dummyUsers && dummyUsers.length > 0) {
+    const dummyUserId = Number(dummyUsers[0].id);
+    const [txRows] = await executor.query('SELECT id FROM pocket_transactions WHERE user_id = ? LIMIT 1', [dummyUserId]);
+    const [batchRows] = await executor.query('SELECT id FROM monthly_income_batches WHERE user_id = ? LIMIT 1', [dummyUserId]);
+    if ((!txRows || txRows.length === 0) && (!batchRows || batchRows.length === 0)) {
+      await executor.query('DELETE FROM wa_schedules WHERE user_id = ?', [dummyUserId]);
+      await executor.query('DELETE FROM bill_items WHERE user_id = ?', [dummyUserId]);
+      await executor.query('DELETE FROM app_settings WHERE user_id = ?', [dummyUserId]);
+      await executor.query('DELETE FROM pockets WHERE user_id = ?', [dummyUserId]);
+      await executor.query('DELETE FROM accounts WHERE user_id = ?', [dummyUserId]);
+      await executor.query('DELETE FROM users WHERE id = ?', [dummyUserId]);
+    }
+  }
+
+  // Bersihkan data yatim (bila tabel dimigrasi tanpa FK ON DELETE CASCADE)
+  await executor.query('DELETE FROM wa_schedules WHERE user_id NOT IN (SELECT id FROM users)');
+  await executor.query('DELETE FROM bill_items WHERE user_id NOT IN (SELECT id FROM users)');
+  await executor.query('DELETE FROM app_settings WHERE user_id NOT IN (SELECT id FROM users)');
+  await executor.query('DELETE FROM pockets WHERE user_id NOT IN (SELECT id FROM users)');
+  await executor.query('DELETE FROM accounts WHERE user_id NOT IN (SELECT id FROM users)');
+
+  await executor.query(
+    `INSERT INTO app_settings (user_id, setting_key, setting_value, description)
+     VALUES (?, 'seed_dummy_cleaned_v1', '1', 'Penanda pembersihan data dummy seed awal')
+     ON DUPLICATE KEY UPDATE setting_value = '1'`,
+    [adminId]
+  );
+
+  return { cleaned: true, adminId };
 }
 
 if (require.main === module) {
@@ -308,4 +449,5 @@ module.exports = {
   ensureDatabaseSchemaAndSeed,
   migrateExistingSchemaIfNeeded,
   syncEnvAdminAccount,
+  cleanupSeedDummyData,
 };
