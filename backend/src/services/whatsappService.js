@@ -24,18 +24,96 @@ function findBrowserExecutable() {
   return null;
 }
 
-function normalizePhoneNumber(raw) {
-  const cleaned = String(raw || '').trim();
+/**
+ * Normalisasi nomor WhatsApp dari berbagai format input:
+ * - 62822...
+ * - +62 822-8212-3456
+ * - +620822... / 620822... (salah ketik angka 0 setelah 62)
+ * - 0062822...
+ * - 0822-8212-3456 / 0822 82 12 34 56 / (0822) 82123456
+ * - 82282123456 (tanpa 0 dan tanpa 62 di depan)
+ * - https://wa.me/62822... atau 62822...@s.whatsapp.net / @c.us / @g.us
+ */
+function parseWaIdentifier(raw) {
+  let cleaned = String(raw || '').trim();
   if (!cleaned) return null;
-  if (cleaned.endsWith('@c.us') || cleaned.endsWith('@g.us')) {
-    return cleaned;
+
+  // Ekstrak nomor dari tautan wa.me atau api.whatsapp.com
+  const waLinkMatch = cleaned.match(/(?:wa\.me\/|phone=)([+\d\s\-().]+)/i);
+  if (waLinkMatch && waLinkMatch[1]) {
+    cleaned = waLinkMatch[1].trim();
   }
+
+  if (cleaned.endsWith('@g.us')) {
+    return { display: cleaned, digits: cleaned, chatId: cleaned, isGroup: true };
+  }
+
+  if (cleaned.endsWith('@c.us') || cleaned.endsWith('@s.whatsapp.net')) {
+    cleaned = cleaned.replace(/@(c\.us|s\.whatsapp\.net)$/i, '');
+  }
+
   let digits = cleaned.replace(/[^\d]/g, '');
   if (!digits) return null;
-  if (digits.startsWith('0')) {
-    digits = `62${digits.slice(1)}`;
+
+  if (digits.startsWith('0062')) {
+    digits = `62${digits.slice(4)}`;
+  } else if (digits.startsWith('00') && digits.length > 10) {
+    digits = digits.slice(2);
   }
-  return `${digits}@c.us`;
+
+  if (digits.startsWith('620')) {
+    digits = `62${digits.slice(3)}`;
+  } else if (digits.startsWith('0')) {
+    digits = `62${digits.slice(1)}`;
+  } else if (digits.startsWith('8') && digits.length >= 9 && digits.length <= 13) {
+    digits = `62${digits}`;
+  }
+
+  if (digits.length < 8 || digits.length > 16) {
+    return null;
+  }
+
+  return {
+    display: digits,
+    digits,
+    chatId: `${digits}@c.us`,
+    isGroup: false,
+  };
+}
+
+function normalizePhoneNumber(raw) {
+  const parsed = parseWaIdentifier(raw);
+  return parsed ? parsed.chatId : null;
+}
+
+function normalizePhoneDisplay(raw) {
+  const parsed = parseWaIdentifier(raw);
+  return parsed ? parsed.display : null;
+}
+
+function parseRecipientList(recipients) {
+  const rawItems = Array.isArray(recipients)
+    ? recipients
+    : String(recipients || '')
+        .split(/[,;\n|]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+  const seen = new Set();
+  const parsed = [];
+  for (const item of rawItems) {
+    const info = parseWaIdentifier(item);
+    if (!info || seen.has(info.chatId)) continue;
+    seen.add(info.chatId);
+    parsed.push(info);
+  }
+  return parsed;
+}
+
+function normalizeRecipientString(recipients) {
+  return parseRecipientList(recipients)
+    .map((r) => r.display)
+    .join(', ');
 }
 
 function buildAllocationMessage(template, { period, source, total, allocations }) {
@@ -195,7 +273,6 @@ class WhatsAppService {
       });
 
       this.client = client;
-      // Jalankan secara asinkron agar endpoint /init langsung merespons dan QR menyusul di polling
       client.initialize().catch((err) => {
         this.state = 'error';
         this.lastError = err.message || 'Gagal memulai WhatsApp Web JS';
@@ -235,24 +312,37 @@ class WhatsAppService {
   }
 
   async sendMessage(pool, { recipients, message, messageType = 'manual', sentBy = null, allowSimulation = false }) {
-    const rawList = Array.isArray(recipients)
-      ? recipients
-      : String(recipients || '')
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-
-    if (rawList.length === 0) {
-      return { ok: false, results: [], error: 'Nomor tujuan WhatsApp belum diisi' };
+    const parsedTargets = parseRecipientList(recipients);
+    if (parsedTargets.length === 0) {
+      return { ok: false, results: [], error: 'Nomor tujuan WhatsApp belum diisi atau format nomor tidak valid' };
     }
 
     const results = [];
-    for (const rawTarget of rawList) {
-      const chatId = normalizePhoneNumber(rawTarget);
-      if (!chatId) continue;
+    for (const target of parsedTargets) {
+      let chatId = target.chatId;
 
       if (this.client && this.state === 'ready') {
         try {
+          if (!target.isGroup && typeof this.client.getNumberId === 'function') {
+            try {
+              const numberInfo = await this.client.getNumberId(target.digits);
+              if (numberInfo === null) {
+                const msgErr = `Nomor ${target.display} tidak terdaftar di WhatsApp`;
+                await pool.query(
+                  'INSERT INTO wa_logs (recipient, message_type, message_body, status, error_message, sent_by) VALUES (?, ?, ?, ?, ?, ?)',
+                  [chatId, messageType, message, 'failed', msgErr, sentBy]
+                );
+                results.push({ recipient: chatId, status: 'failed', error: msgErr });
+                continue;
+              }
+              if (numberInfo?._serialized) {
+                chatId = numberInfo._serialized;
+              }
+            } catch (_) {
+              // Fallback ke chatId standar bila getNumberId bermasalah
+            }
+          }
+
           await this.client.sendMessage(chatId, message);
           await pool.query(
             'INSERT INTO wa_logs (recipient, message_type, message_body, status, sent_by) VALUES (?, ?, ?, ?, ?)',
@@ -290,7 +380,11 @@ class WhatsAppService {
 
 module.exports = {
   WhatsAppService,
+  parseWaIdentifier,
   normalizePhoneNumber,
+  normalizePhoneDisplay,
+  parseRecipientList,
+  normalizeRecipientString,
   buildAllocationMessage,
   buildSaldoSummaryMessage,
   findBrowserExecutable,

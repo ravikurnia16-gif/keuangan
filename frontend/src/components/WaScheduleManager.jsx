@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clock, Play, Plus, Trash2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import WaNumberHint from '../components/WaNumberHint';
 
 const TYPE_LABELS = {
   bill_due: 'Tagihan Jatuh Tempo',
@@ -256,10 +257,11 @@ export default function WaScheduleManager() {
             <label>No. WA Tujuan (opsional)</label>
             <input
               className="input mono"
-              placeholder="Kosong = WA Profil/Admin"
+              placeholder="628..., +628..., 0822-... (kosong = WA Profil)"
               value={form.recipient_phone}
               onChange={(e) => setForm({ ...form, recipient_phone: e.target.value })}
             />
+            <WaNumberHint value={form.recipient_phone} multiple={true} />
           </div>
           <div className="grid-2">
             <div className="field">

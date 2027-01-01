@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { QrCode, RefreshCw, Power, Send, Save, CheckCircle2, AlertCircle, Smartphone } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import WaScheduleManager from '../components/WaScheduleManager';
+import WaNumberHint from '../components/WaNumberHint';
 
 const STATE_LABELS = {
   disconnected: { text: 'Belum Terhubung', badge: 'badge-slate' },
@@ -269,10 +270,11 @@ export default function AdminWebJsPage() {
               <label>Nomor Tujuan Uji (kosongkan untuk memakai nomor default)</label>
               <input
                 className="input mono"
-                placeholder="Contoh: 6281234567890"
+                placeholder="Contoh: 628..., +628..., 0822-..., 0822 82..."
                 value={testRecipient}
                 onChange={(e) => setTestRecipient(e.target.value)}
               />
+              <WaNumberHint value={testRecipient} multiple={true} />
             </div>
             <div className="field">
               <label>Isi Pesan Uji</label>
@@ -303,12 +305,17 @@ export default function AdminWebJsPage() {
         <h3 style={{ margin: '0 0 14px', fontSize: 16, fontWeight: 800 }}>Pengaturan Notifikasi & Template WhatsApp Web JS</h3>
         <div className="grid-2">
           <div className="field">
-            <label>Nomor Penerima Notifikasi Keluarga (pisahkan koma jika lebih dari satu)</label>
+            <label>Nomor Penerima Notifikasi Keluarga (pisahkan koma/baris jika lebih dari satu)</label>
             <input
               className="input mono"
-              placeholder="6281234567890, 6289876543210"
+              placeholder="0822-..., +62 812..., 628987..."
               value={settings.target_numbers || ''}
               onChange={(e) => setSettings({ ...settings, target_numbers: e.target.value })}
+            />
+            <WaNumberHint
+              value={settings.target_numbers || ''}
+              multiple={true}
+              emptyHint="Mendukung format 628..., +628..., 0822-..., 0822 82..., wa.me/..., atau ID grup @g.us"
             />
           </div>
           <div className="grid-2">

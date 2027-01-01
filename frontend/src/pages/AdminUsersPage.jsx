@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { UserPlus, Shield, CheckCircle2, AlertCircle } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import WaNumberHint from '../components/WaNumberHint';
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState([]);
@@ -116,8 +117,14 @@ export default function AdminUsersPage() {
               <input type="email" className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             </div>
             <div className="field">
-              <label>No. WhatsApp (628...)</label>
-              <input className="input" placeholder="628123456789" value={form.phone_wa} onChange={(e) => setForm({ ...form, phone_wa: e.target.value })} />
+              <label>No. WhatsApp</label>
+              <input
+                className="input mono"
+                placeholder="628..., +628..., 0822-..., 0822 82..."
+                value={form.phone_wa}
+                onChange={(e) => setForm({ ...form, phone_wa: e.target.value })}
+              />
+              <WaNumberHint value={form.phone_wa} />
             </div>
           </div>
           <div className="grid-2">

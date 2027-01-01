@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { writeAuditLog } = require('../services/audit');
 const { provisionUserWorkspace } = require('../services/userProvisioner');
+const { normalizePhoneDisplay } = require('../services/whatsappService');
 
 function createUsersRouter({ getPool }) {
   const router = express.Router();
@@ -41,11 +42,16 @@ function createUsersRouter({ getPool }) {
         return res.status(400).json({ message: 'Role harus admin atau user' });
       }
 
+      const normalizedPhone = phone_wa && String(phone_wa).trim() ? normalizePhoneDisplay(phone_wa) : null;
+      if (phone_wa && String(phone_wa).trim() && !normalizedPhone) {
+        return res.status(400).json({ message: 'Format nomor WhatsApp tidak valid (contoh: 0822-xxx, +62822xxx, atau 62822xxx)' });
+      }
+
       const hash = await bcrypt.hash(String(password), 10);
       await conn.beginTransaction();
       const [result] = await conn.query(
         'INSERT INTO users (username, full_name, email, password_hash, role, phone_wa) VALUES (?, ?, ?, ?, ?, ?)',
-        [String(username).trim(), String(full_name).trim(), email, hash, role, phone_wa]
+        [String(username).trim(), String(full_name).trim(), email, hash, role, normalizedPhone]
       );
 
       await provisionUserWorkspace(conn, result.insertId, starter_template, String(full_name).trim());
@@ -88,6 +94,16 @@ function createUsersRouter({ getPool }) {
         return res.status(400).json({ message: 'Tidak dapat menonaktifkan akun yang sedang Anda gunakan' });
       }
 
+      let nextPhone = null;
+      if (phone_wa !== undefined) {
+        if (phone_wa && String(phone_wa).trim()) {
+          nextPhone = normalizePhoneDisplay(phone_wa);
+          if (!nextPhone) {
+            return res.status(400).json({ message: 'Format nomor WhatsApp tidak valid' });
+          }
+        }
+      }
+
       await pool.query(
         `UPDATE users
          SET full_name = COALESCE(?, full_name),
@@ -96,7 +112,7 @@ function createUsersRouter({ getPool }) {
              phone_wa = COALESCE(?, phone_wa),
              is_active = COALESCE(?, is_active)
          WHERE id = ?`,
-        [full_name ?? null, email ?? null, role ?? null, phone_wa ?? null, is_active ?? null, req.params.id]
+        [full_name ?? null, email ?? null, role ?? null, phone_wa !== undefined ? nextPhone : null, is_active ?? null, req.params.id]
       );
 
       if (new_password && String(new_password).length >= 6) {

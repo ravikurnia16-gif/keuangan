@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import WaNumberHint from '../components/WaNumberHint';
 import {
   Save,
   Plus,
@@ -467,8 +468,9 @@ export default function SettingsPage() {
             <input className="input" value={profile.full_name} onChange={(e) => setProfile({ ...profile, full_name: e.target.value })} required />
           </div>
           <div className="field">
-            <label>No. WhatsApp Pribadi (628...)</label>
-            <input className="input mono" placeholder="628123456789" value={profile.phone_wa} onChange={(e) => setProfile({ ...profile, phone_wa: e.target.value })} />
+            <label>No. WhatsApp Pribadi</label>
+            <input className="input mono" placeholder="628..., +628..., 0822-..., 0822 82..." value={profile.phone_wa} onChange={(e) => setProfile({ ...profile, phone_wa: e.target.value })} />
+            <WaNumberHint value={profile.phone_wa} emptyHint="Mendukung 628..., +628..., 0822-..., 0822 82..., wa.me/..." />
           </div>
           <div className="field">
             <label>Email</label>

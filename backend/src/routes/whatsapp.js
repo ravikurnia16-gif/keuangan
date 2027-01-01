@@ -1,5 +1,5 @@
 const express = require('express');
-const { buildSaldoSummaryMessage } = require('../services/whatsappService');
+const { buildSaldoSummaryMessage, normalizeRecipientString } = require('../services/whatsappService');
 const { writeAuditLog } = require('../services/audit');
 
 function createWhatsAppRouter({ getPool, waService }) {
@@ -63,6 +63,8 @@ function createWhatsAppRouter({ getPool, waService }) {
         allocation_template = '',
       } = req.body || {};
 
+      const normalizedTargets = normalizeRecipientString(target_numbers);
+
       const pool = getPool();
       await pool.query(
         `UPDATE wa_settings
@@ -79,7 +81,7 @@ function createWhatsAppRouter({ getPool, waService }) {
         [
           Number(is_enabled) ? 1 : 0,
           Number(auto_init_on_start) ? 1 : 0,
-          String(target_numbers || '').trim(),
+          normalizedTargets,
           Number(notify_on_allocation) ? 1 : 0,
           Number(notify_on_expense) ? 1 : 0,
           Number(notify_on_low_balance) ? 1 : 0,

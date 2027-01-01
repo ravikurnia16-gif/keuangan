@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { signUserToken, createAuthMiddleware } = require('../middleware/auth');
 const { writeAuditLog } = require('../services/audit');
 const { provisionUserWorkspace } = require('../services/userProvisioner');
+const { normalizePhoneDisplay } = require('../services/whatsappService');
 
 function createAuthRouter({ getPool }) {
   const router = express.Router();
@@ -46,10 +47,15 @@ function createAuthRouter({ getPool }) {
         return res.status(409).json({ message: 'Username sudah dipakai. Silakan pilih username lain.' });
       }
 
+      const normalizedPhone = phone_wa && String(phone_wa).trim() ? normalizePhoneDisplay(phone_wa) : null;
+      if (phone_wa && String(phone_wa).trim() && !normalizedPhone) {
+        return res.status(400).json({ message: 'Format nomor WhatsApp tidak valid (contoh: 0822-xxx, +62822xxx, atau 62822xxx)' });
+      }
+
       const hash = await bcrypt.hash(String(password), 10);
       const [insertRes] = await conn.query(
         'INSERT INTO users (username, full_name, email, password_hash, role, phone_wa, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)',
-        [cleanUsername, cleanName, email ? String(email).trim() : null, hash, 'user', phone_wa ? String(phone_wa).trim() : null]
+        [cleanUsername, cleanName, email ? String(email).trim() : null, hash, 'user', normalizedPhone]
       );
 
       const newUserId = insertRes.insertId;
@@ -62,7 +68,7 @@ function createAuthRouter({ getPool }) {
         full_name: cleanName,
         email: email ? String(email).trim() : null,
         role: 'user',
-        phone_wa: phone_wa ? String(phone_wa).trim() : null,
+        phone_wa: normalizedPhone,
       };
 
       await writeAuditLog(pool, {
@@ -159,10 +165,14 @@ function createAuthRouter({ getPool }) {
       if (!full_name || !String(full_name).trim()) {
         return res.status(400).json({ message: 'Nama lengkap wajib diisi' });
       }
+      const normalizedPhone = phone_wa && String(phone_wa).trim() ? normalizePhoneDisplay(phone_wa) : null;
+      if (phone_wa && String(phone_wa).trim() && !normalizedPhone) {
+        return res.status(400).json({ message: 'Format nomor WhatsApp tidak valid (contoh: 0822-xxx, +62822xxx, atau 62822xxx)' });
+      }
       const pool = getPool();
       await pool.query(
         'UPDATE users SET full_name = ?, email = ?, phone_wa = ? WHERE id = ?',
-        [String(full_name).trim(), email ? String(email).trim() : null, phone_wa ? String(phone_wa).trim() : null, req.user.id]
+        [String(full_name).trim(), email ? String(email).trim() : null, normalizedPhone, req.user.id]
       );
       const [rows] = await pool.query(
         'SELECT id, username, full_name, email, role, phone_wa, is_active FROM users WHERE id = ? LIMIT 1',

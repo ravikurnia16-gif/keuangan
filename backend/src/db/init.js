@@ -5,6 +5,7 @@ const mysql = require('mysql2/promise');
 const bcrypt = require('bcryptjs');
 const { getDbConfigFromEnv } = require('../config/db');
 const { provisionUserWorkspace } = require('../services/userProvisioner');
+const { normalizePhoneDisplay } = require('../services/whatsappService');
 
 async function columnExists(executor, dbName, tableName, columnName) {
   const [rows] = await executor.query(
@@ -125,7 +126,8 @@ async function syncEnvAdminAccount(executor) {
   const envPassword = process.env.ADMIN_PASSWORD || '';
   const envFullName = (process.env.ADMIN_FULL_NAME || '').trim();
   const envEmail = (process.env.ADMIN_EMAIL || '').trim();
-  const envPhoneWa = (process.env.ADMIN_PHONE_WA || '').trim();
+  const rawEnvPhoneWa = (process.env.ADMIN_PHONE_WA || '').trim();
+  const envPhoneWa = rawEnvPhoneWa ? (normalizePhoneDisplay(rawEnvPhoneWa) || rawEnvPhoneWa) : '';
 
   const [admins] = await executor.query(
     "SELECT id, username, full_name, email, phone_wa, password_hash FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1"

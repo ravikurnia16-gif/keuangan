@@ -1,5 +1,6 @@
 const express = require('express');
 const { executeSchedule, getNowInTimezone } = require('../services/waScheduler');
+const { normalizeRecipientString } = require('../services/whatsappService');
 
 function createSchedulesRouter({ getPool, waService }) {
   const router = express.Router();
@@ -41,6 +42,12 @@ function createSchedulesRouter({ getPool, waService }) {
         return res.status(400).json({ message: 'Isi pesan custom wajib diisi' });
       }
 
+      const normalizedRecipient =
+        recipient_phone && String(recipient_phone).trim() ? normalizeRecipientString(recipient_phone) : null;
+      if (recipient_phone && String(recipient_phone).trim() && !normalizedRecipient) {
+        return res.status(400).json({ message: 'Format nomor WhatsApp tujuan tidak valid' });
+      }
+
       const pool = getPool();
       const [result] = await pool.query(
         `INSERT INTO wa_schedules
@@ -50,7 +57,7 @@ function createSchedulesRouter({ getPool, waService }) {
           userId,
           String(title).trim(),
           schedule_type,
-          recipient_phone ? String(recipient_phone).trim() : null,
+          normalizedRecipient,
           run_day !== null && run_day !== '' ? Number(run_day) : null,
           Math.min(23, Math.max(0, Number(run_hour || 8))),
           Math.min(59, Math.max(0, Number(run_minute || 0))),
@@ -92,7 +99,11 @@ function createSchedulesRouter({ getPool, waService }) {
         [
           body.title !== undefined ? String(body.title).trim() : existing[0].title,
           body.schedule_type !== undefined ? body.schedule_type : existing[0].schedule_type,
-          body.recipient_phone !== undefined ? (body.recipient_phone ? String(body.recipient_phone).trim() : null) : existing[0].recipient_phone,
+          body.recipient_phone !== undefined
+            ? body.recipient_phone && String(body.recipient_phone).trim()
+              ? normalizeRecipientString(body.recipient_phone) || null
+              : null
+            : existing[0].recipient_phone,
           body.run_day !== undefined ? (body.run_day === null || body.run_day === '' ? null : Number(body.run_day)) : existing[0].run_day,
           body.run_hour !== undefined ? Number(body.run_hour) : existing[0].run_hour,
           body.run_minute !== undefined ? Number(body.run_minute) : existing[0].run_minute,

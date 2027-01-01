@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { WalletCards, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import WaNumberHint from '../components/WaNumberHint';
 
 const STARTER_OPTIONS = [
   {
@@ -112,9 +113,13 @@ export default function RegisterPage() {
               <label>No. WhatsApp (Opsional)</label>
               <input
                 className="input mono"
-                placeholder="628123456789"
+                placeholder="628..., +628..., 0822-..., 0822 82..."
                 value={form.phone_wa}
                 onChange={(e) => setForm({ ...form, phone_wa: e.target.value })}
+              />
+              <WaNumberHint
+                value={form.phone_wa}
+                emptyHint="Bisa isi 628..., +628..., 0822-..., atau 0822 82..."
               />
             </div>
             <div className="field">
