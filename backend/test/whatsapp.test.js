@@ -300,11 +300,18 @@ test('maybeAutoInitialize resumes saved session, cleans Chromium locks, and resp
     });
     fs.writeFileSync(path.join(sessionDir, 'SingletonLock'), '12345');
     fs.writeFileSync(path.join(sessionDir, 'DevToolsActivePort'), '9222');
+    const brokenLink = path.join(sessionDir, 'SingletonCookie');
+    try {
+      fs.symlinkSync('efc1584d6c4d-31', brokenLink);
+    } catch (_) {
+      fs.writeFileSync(brokenLink, 'fallback');
+    }
 
     assert.equal(wa.hasSavedPairedSession(), true);
     wa.cleanStaleChromiumLocks();
-    assert.equal(fs.existsSync(path.join(sessionDir, 'SingletonLock')), false);
-    assert.equal(fs.existsSync(path.join(sessionDir, 'DevToolsActivePort')), false);
+    assert.equal(fs.readdirSync(sessionDir).includes('SingletonLock'), false);
+    assert.equal(fs.readdirSync(sessionDir).includes('SingletonCookie'), false);
+    assert.equal(fs.readdirSync(sessionDir).includes('DevToolsActivePort'), false);
 
     // 3. Walau WA_AUTO_INIT=false, jika sesi sudah pernah scan QR -> otomatis resume!
     const r1 = await wa.maybeAutoInitialize({ query: async () => [[{ auto_init_on_start: 0 }]] });

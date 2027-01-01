@@ -313,22 +313,31 @@ class WhatsAppService {
   cleanStaleChromiumLocks() {
     const authPath = this.getAuthPath();
     if (!fs.existsSync(authPath)) return;
+    // Linux Chromium membuat SingletonLock/Socket/Cookie sebagai symlink mati (<hostname>-<pid>)
+    // sehingga fs.existsSync() mengembalikan false; hapus langsung via readdir/lstatSync.
     const lockNames = new Set(['SingletonLock', 'SingletonSocket', 'SingletonCookie', 'DevToolsActivePort']);
-    try {
-      const entries = fs.readdirSync(authPath, { withFileTypes: true });
+    const walkAndClean = (dirPath, depth = 0) => {
+      if (depth > 3) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      } catch (_) {
+        return;
+      }
       for (const entry of entries) {
-        if (!entry.isDirectory() || !entry.name.startsWith('session')) continue;
-        const sessionDir = path.join(authPath, entry.name);
-        for (const lockName of lockNames) {
-          const lockFile = path.join(sessionDir, lockName);
+        const fullPath = path.join(dirPath, entry.name);
+        if (lockNames.has(entry.name)) {
           try {
-            if (fs.existsSync(lockFile)) {
-              fs.unlinkSync(lockFile);
-            }
+            fs.unlinkSync(fullPath);
           } catch (_) {}
+          continue;
+        }
+        if (entry.isDirectory() && !entry.name.startsWith('.wwebjs_cache')) {
+          walkAndClean(fullPath, depth + 1);
         }
       }
-    } catch (_) {}
+    };
+    walkAndClean(authPath, 0);
   }
 
   hasSavedPairedSession() {
@@ -433,7 +442,7 @@ class WhatsAppService {
     };
   }
 
-  async initialize({ isAutoResume = false } = {}) {
+  async initialize({ isAutoResume = false, retryOnLock = true } = {}) {
     if (['initializing', 'ready', 'qr_ready', 'authenticated'].includes(this.state)) {
       return this.getStatus();
     }
@@ -536,10 +545,26 @@ class WhatsAppService {
       });
 
       this.client = client;
-      client.initialize().catch((err) => {
-        this.state = 'error';
-        this.lastError = err.message || 'Gagal memulai WhatsApp Web JS';
+      client.initialize().catch(async (err) => {
+        const msg = err?.message || 'Gagal memulai WhatsApp Web JS';
+        try {
+          await client.destroy();
+        } catch (_) {}
         this.client = null;
+
+        if (retryOnLock && /process_singleton|profile appears to be in use|Code: 21/i.test(msg)) {
+          console.warn('[WA] Profil Chromium masih terkunci — membersihkan lock sisa container & mencoba ulang...');
+          this.lastError = null;
+          this.cleanStaleChromiumLocks();
+          await this.sleep(1200);
+          this.cleanStaleChromiumLocks();
+          this.state = 'disconnected';
+          this.initialize({ isAutoResume, retryOnLock: false }).catch(() => {});
+          return;
+        }
+
+        this.state = 'error';
+        this.lastError = msg;
         this.updatedAt = new Date().toISOString();
       });
 

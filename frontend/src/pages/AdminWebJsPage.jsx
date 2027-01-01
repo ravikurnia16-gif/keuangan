@@ -283,19 +283,34 @@ export default function AdminWebJsPage() {
                 </div>
               </div>
             ) : (
-              <div style={{ maxWidth: 320 }}>
+              <div style={{ width: '100%', maxWidth: '100%', overflow: 'hidden' }}>
                 <QrCode size={42} color="#94a3b8" />
-                <div style={{ fontSize: 13.5, color: '#475569', marginTop: 10 }}>
+                <div style={{ fontSize: 13.5, color: '#475569', marginTop: 10, maxWidth: 340, marginInline: 'auto' }}>
                   {waStatus.state === 'initializing'
                     ? 'Sedang menyiapkan browser headless & QR Code...'
                     : 'Klik tombol di bawah untuk memulai sesi WhatsApp Web JS dan menampilkan QR Code.'}
                 </div>
                 {waStatus.lastError && (
-                  <div style={{ fontSize: 12, color: '#be123c', marginTop: 8 }}>
-                    Info Error: {waStatus.lastError}
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: '#be123c',
+                      marginTop: 8,
+                      textAlign: 'left',
+                      background: '#fff1f2',
+                      border: '1px solid #fecdd3',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      maxHeight: 150,
+                      overflowY: 'auto',
+                      overflowWrap: 'anywhere',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    <strong>Info Error:</strong> {waStatus.lastError}
                   </div>
                 )}
-                <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 8 }}>
+                <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 8, overflowWrap: 'anywhere' }}>
                   Browser terdeteksi: <code>{waStatus.executablePath || 'Auto-detect Puppeteer'}</code>
                 </div>
               </div>
