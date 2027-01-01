@@ -235,10 +235,12 @@ export default function AnalyticsPage() {
       {/* 3. Anggaran Bulanan vs Realisasi Keluar per Kantong */}
       <div className="card" style={{ marginBottom: 20 }}>
         <h3 style={{ margin: '0 0 4px', fontSize: 15.5, fontWeight: 800 }}>
-          Perbandingan Anggaran vs Pemakaian ({month})
+          Perbandingan {data?.has_batch_for_month ? 'Alokasi Aktual' : 'Anggaran'} vs Pemakaian ({month})
         </h3>
         <p style={{ margin: '0 0 12px', fontSize: 12, color: '#64748b' }}>
-          {isMobile
+          {data?.has_batch_for_month
+            ? `Menampilkan alokasi aktual yang dibagikan pada bulan ${month} (terkunci dari perubahan anggaran bulan berikutnya).`
+            : isMobile
             ? 'Tampilan horizontal agar setiap sub-kantong mudah dibaca di layar HP.'
             : 'Sentuh batang grafik untuk melihat detail nominal tiap sub-kantong.'}
         </p>
@@ -267,7 +269,7 @@ export default function AnalyticsPage() {
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="monthly_allocation" name="Anggaran" fill="#94a3b8" radius={[0, 4, 4, 0]} barSize={9} />
+                <Bar dataKey="budget_for_month" name={data?.has_batch_for_month ? 'Alokasi Bln Ini' : 'Anggaran'} fill="#94a3b8" radius={[0, 4, 4, 0]} barSize={9} />
                 <Bar dataKey="month_outflow" name="Keluar" fill="#be123c" radius={[0, 4, 4, 0]} barSize={9} />
                 <Bar dataKey="current_balance" name="Saldo" fill="#0f766e" radius={[0, 4, 4, 0]} barSize={9} />
               </BarChart>
@@ -289,7 +291,7 @@ export default function AnalyticsPage() {
                   }}
                 />
                 <Legend />
-                <Bar dataKey="monthly_allocation" name="Anggaran/Bulan" fill="#94a3b8" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="budget_for_month" name={data?.has_batch_for_month ? 'Alokasi Bulan Ini' : 'Anggaran/Bulan'} fill="#94a3b8" radius={[6, 6, 0, 0]} />
                 <Bar dataKey="month_outflow" name="Keluar Bulan Ini" fill="#be123c" radius={[6, 6, 0, 0]} />
                 <Bar dataKey="current_balance" name="Saldo Saat Ini" fill="#0f766e" radius={[6, 6, 0, 0]} />
               </BarChart>

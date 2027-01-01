@@ -44,6 +44,12 @@ function createAnalyticsRouter({ getPool }) {
         [userId]
       );
 
+      const [batchRows] = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM monthly_income_batches WHERE user_id = ? AND period_month = ?',
+        [userId, month]
+      );
+      const hasBatchForMonth = Number(batchRows[0]?.cnt || 0) > 0;
+
       const [pocketComparison] = await pool.query(
         `SELECT
            p.id,
@@ -58,6 +64,7 @@ function createAnalyticsRouter({ getPool }) {
            p.weekly_budget,
            a.bank_label,
            a.color AS account_color,
+           COALESCE(tx.month_alloc, 0) AS month_alloc,
            COALESCE(tx.month_in, 0) AS month_inflow,
            COALESCE(tx.month_out, 0) AS month_outflow
          FROM pockets p
@@ -65,6 +72,7 @@ function createAnalyticsRouter({ getPool }) {
          LEFT JOIN (
            SELECT
              pocket_id,
+             SUM(CASE WHEN tx_type = 'allocation' THEN amount ELSE 0 END) AS month_alloc,
              SUM(CASE WHEN tx_type IN ('allocation', 'income', 'transfer_in') THEN amount ELSE 0 END) AS month_in,
              SUM(CASE WHEN tx_type IN ('expense', 'transfer_out') THEN amount ELSE 0 END) AS month_out
            FROM pocket_transactions
@@ -105,7 +113,10 @@ function createAnalyticsRouter({ getPool }) {
         kitchenWeekly = kwRows;
       }
 
-      const weeklyBudget = Number(weeklyPocket?.weekly_budget || 350000);
+      const weeklyBudget =
+        hasBatchForMonth && weeklyPocket && Number(weeklyPocket.month_alloc || 0) > 0 && Number(weeklyPocket.month_alloc) !== Number(weeklyPocket.monthly_allocation)
+          ? Math.round(Number(weeklyPocket.month_alloc) / 4)
+          : Number(weeklyPocket?.weekly_budget || 350000);
 
       const goalTrackers = leafComparison
         .filter((p) => Number(p.target_amount || 0) > 0 && Number(p.target_amount) > Number(p.monthly_allocation))
@@ -134,6 +145,7 @@ function createAnalyticsRouter({ getPool }) {
 
       return res.json({
         month,
+        has_batch_for_month: hasBatchForMonth,
         weekly_pocket_name: weeklyPocket?.name || 'Belanja Mingguan',
         weekly_budget: weeklyBudget,
         monthly_trend: [...monthlyTrend].reverse().map((r) => ({
@@ -150,6 +162,7 @@ function createAnalyticsRouter({ getPool }) {
         pocket_comparison: leafComparison.map((p) => ({
           ...p,
           monthly_allocation: Number(p.monthly_allocation),
+          budget_for_month: hasBatchForMonth ? Number(p.month_alloc || 0) : Number(p.monthly_allocation),
           current_balance: Number(p.current_balance),
           month_inflow: Number(p.month_inflow),
           month_outflow: Number(p.month_outflow),
