@@ -4,7 +4,7 @@ const { getPool, getDbConfigFromEnv } = require('./config/db');
 const { ensureDatabaseSchemaAndSeed } = require('./db/init');
 const { WhatsAppService } = require('./services/whatsappService');
 
-const PORT = Number(process.env.PORT || 5000);
+const PORT = Number(process.env.INTERNAL_API_PORT || process.env.PORT || 5000);
 
 async function tryInitDatabase() {
   try {

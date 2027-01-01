@@ -4,14 +4,14 @@ FROM node:20-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm install
+RUN npm install --include=dev
 
 COPY . .
 
 ARG VITE_API_BASE=/api
 ENV VITE_API_BASE=$VITE_API_BASE
 
-RUN npm run build
+RUN NODE_ENV=production npm run build
 
 # Stage 2: Serve static React build & reverse proxy API via Nginx
 FROM nginx:1.27-alpine

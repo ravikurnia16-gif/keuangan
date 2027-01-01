@@ -72,7 +72,16 @@ Aplikasi manajemen keuangan keluarga berbasis **React JS**, **Node.js + Express*
 3. Akses aplikasi via Nginx di port `8080` (`http://IP-SERVER:8080`) atau hubungkan dengan Nginx host / SSL (`nginx/default.conf`).
 4. Login sebagai **Admin**, masuk ke menu **WhatsApp Web JS**, klik **Mulai & Munculkan QR**, lalu scan QR Code menggunakan aplikasi WhatsApp di ponsel Anda. Sesi tersimpan di volume Docker `wwebjs_auth`.
 
-## Cara Deploy Terpisah di EasyPanel (Dari GitHub)
+## Cara Deploy di EasyPanel (Dari GitHub)
+Anda dapat memilih salah satu dari dua cara:
+
+### Opsi 1: 1 Service All-in-One (Build Path `/` — paling cepat)
+Gunakan langsung `Dockerfile` di root repo (`/`):
+- **Build Path**: `/`
+- **Domain Port**: `80` atau `5000` (Nginx otomatis mendengarkan di port `80` dan `PORT`, melayani React JS serta meneruskan `/api/` ke Express Backend di dalam container).
+- Isi Environment Variables Backend (DB, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, dll.).
+
+### Opsi 2: 2 Service Terpisah (`/backend` & `/frontend`)
 1. **Service Backend** (Build Path: `/backend`, Dockerfile: `Dockerfile`, Port: `5000`):
    - Isi Environment Variables:
      - `PORT=5000`
